@@ -55,8 +55,12 @@ if(ILRM_BUILD_UNS_EDGE)
   if(eclipse-paho-mqtt-c_FOUND)
     add_executable(ilrm_uns_edge src/uns_edge/uns_edge.cpp)
     target_link_libraries(ilrm_uns_edge PRIVATE ilrm_core eclipse-paho-mqtt-c::paho-mqtt3c)
+
+    # 心跳监控（主备冗余集成，阶段 4）
+    add_executable(ilrm_heartbeat_monitor tools/heartbeat_monitor/main.cpp)
+    target_link_libraries(ilrm_heartbeat_monitor PRIVATE ilrm_core eclipse-paho-mqtt-c::paho-mqtt3c)
   else()
-    message(STATUS "paho-mqtt 未找到，跳过 ilrm_uns_edge（vcpkg install paho-mqtt 后重配置）")
+    message(STATUS "paho-mqtt 未找到，跳过 ilrm_uns_edge")
   endif()
 endif()
 
