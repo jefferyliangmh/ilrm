@@ -1,6 +1,9 @@
 #pragma once
 // JWT RS256 验证器（OIDC 资源服务器侧，FR-SEC-02/03）：从 JWKS 加载 RSA 公钥、验证签名、返回 claims。
 // 供网关中间件与 jwt_verify 工具复用（依赖 OpenSSL + jsoncpp）。
+// 注：RSA_new/RSA_set0_key 在 OpenSSL 3.0 已弃用但仍是构造 JWKS 公钥最稳妥的方式（EVP_PKEY_fromdata
+// 对含前导零的 n 处理有坑），故抑制弃用警告保留此实现。
+#define OPENSSL_SUPPRESS_DEPRECATED
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 #include <json/json.h>
@@ -67,8 +70,10 @@ private:
     const std::string e = base64url_decode(e_b64);
     BIGNUM* bn_n = BN_bin2bn(reinterpret_cast<const unsigned char*>(n.data()), static_cast<int>(n.size()), nullptr);
     BIGNUM* bn_e = BN_bin2bn(reinterpret_cast<const unsigned char*>(e.data()), static_cast<int>(e.size()), nullptr);
+    if (!bn_n || !bn_e) { BN_free(bn_n); BN_free(bn_e); return false; }
     RSA* rsa = RSA_new();
     RSA_set0_key(rsa, bn_n, bn_e, nullptr);
+    if (pkey_) EVP_PKEY_free(pkey_);
     pkey_ = EVP_PKEY_new();
     EVP_PKEY_assign_RSA(pkey_, rsa);
     return true;
