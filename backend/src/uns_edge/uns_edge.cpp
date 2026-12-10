@@ -26,9 +26,15 @@ void on_signal(int) { g_stop = true; }
 // 主题（Sparkplug 3.0 命名空间 spBv1.0，group/msg/edge 标识稳定，不用主机名）
 const char* kGroup = "ilrm";
 const char* kEdgeId = "ilrm-collector-1";
+const char* kDeviceId = "sim";
 
 std::string topic(const char* msg) {
   return std::string("spBv1.0/") + kGroup + "/" + msg + "/" + kEdgeId;
+}
+
+// 设备主题：spBv1.0/<group>/<msg>/<edge>/<device>（DBIRTH/DDATA/DDEATH）
+std::string device_topic(const char* msg) {
+  return std::string("spBv1.0/") + kGroup + "/" + msg + "/" + kEdgeId + "/" + kDeviceId;
 }
 
 uint64_t now_ms() {
@@ -95,6 +101,26 @@ int main() {
                                             static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
     if (resp.reasonCode != MQTTREASONCODE_SUCCESS)
       std::fprintf(stderr, "NBIRTH 发布失败 reasonCode=%d\n", static_cast<int>(resp.reasonCode));
+  }
+
+  // DBIRTH：设备出生证书（seq=0，设备级度量定义；Sparkplug 设备=边缘节点下的子实体）
+  {
+    Payload dbirth;
+    dbirth.seq = 0;
+    dbirth.timestamp = now_ms();
+    for (const auto& pt : sc.points) {
+      Metric m;
+      m.name = point_name(pt.point_id);
+      m.datatype = (pt.type == ValueType::Bool) ? DataType::Boolean : DataType::Double;
+      dbirth.metrics.push_back(std::move(m));
+    }
+    const std::string payload = dbirth.encode();
+    MQTTClient_deliveryToken dt;
+    MQTTProperties props = MQTTProperties_initializer;
+    MQTTResponse resp = MQTTClient_publish5(client, device_topic("DBIRTH").c_str(),
+                                            static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
+    if (resp.reasonCode != MQTTREASONCODE_SUCCESS)
+      std::fprintf(stderr, "DBIRTH 发布失败 reasonCode=%d\n", static_cast<int>(resp.reasonCode));
   }
 
   uint64_t seq = 0;

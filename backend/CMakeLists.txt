@@ -145,6 +145,8 @@ if(ILRM_BUILD_TESTS)
     tests/test_jwt.cpp
     tests/test_retention.cpp
     tests/test_failover.cpp
+    tests/test_first_out.cpp
+    tests/test_scale.cpp
   )
   target_include_directories(ilrm_tests PRIVATE tests)
   target_link_libraries(ilrm_tests PRIVATE ilrm_core)
