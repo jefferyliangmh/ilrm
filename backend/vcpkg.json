@@ -6,6 +6,7 @@
     "drogon",
     "paho-mqtt",
     "open62541",
-    "libmodbus"
+    "libmodbus",
+    "iceoryx"
   ]
 }

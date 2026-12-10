@@ -102,6 +102,19 @@ if(ILRM_BUILD_MODBUS)
   endif()
 endif()
 
+# ---- iceoryx2 本机数据面（差距①，阶段4）----
+find_package(iceoryx_binding_c CONFIG)
+find_package(iceoryx_posh CONFIG)
+find_package(iceoryx_hoofs CONFIG)
+if(iceoryx_binding_c_FOUND AND iceoryx_posh_FOUND AND iceoryx_hoofs_FOUND)
+  add_executable(ilrm_iceoryx_pub tools/iceoryx_pub/main.cpp)
+  target_link_libraries(ilrm_iceoryx_pub PRIVATE ilrm_core iceoryx_binding_c::iceoryx_binding_c)
+  add_executable(ilrm_iceoryx_sub tools/iceoryx_sub/main.cpp)
+  target_link_libraries(ilrm_iceoryx_sub PRIVATE ilrm_core iceoryx_binding_c::iceoryx_binding_c)
+else()
+  message(STATUS "iceoryx 未找到，跳过 iceoryx2 数据面")
+endif()
+
 # ---- 证书生成/到期检查工具（OpenSSL，阶段 3 安全）----
 find_package(OpenSSL CONFIG)
 find_package(jsoncpp CONFIG)
