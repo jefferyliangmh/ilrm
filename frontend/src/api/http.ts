@@ -1,10 +1,16 @@
 // REST 客户端（对应概要设计 §12.2；生产经 OIDC 令牌认证）。
-import type { PointMeta } from '../types'
+import type { PointMeta, AuditEvent } from '../types'
 
 const BASE = '/api'
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`)
+  if (!res.ok) throw new Error(`${path} -> ${res.status}`)
+  return (await res.json()) as T
+}
+
+async function getJsonAuth<T>(path: string, token: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } })
   if (!res.ok) throw new Error(`${path} -> ${res.status}`)
   return (await res.json()) as T
 }
@@ -36,6 +42,7 @@ export const http = {
     getJson<HistoryResponse>(`/history?points=${pointIds.join(',')}&from=${fromNs}&to=${toNs}`),
   stats: (pointId: number, fromNs: number, toNs: number) =>
     getJson<StatsResponse>(`/stats?point=${pointId}&from=${fromNs}&to=${toNs}`),
+  audit: (token: string) => getJsonAuth<{ audit: AuditEvent[] }>('/audit', token),
   ack: async (id: string) => {
     const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST' })
     if (!res.ok) throw new Error(`ack ${id} -> ${res.status}`)

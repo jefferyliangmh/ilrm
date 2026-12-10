@@ -18,6 +18,7 @@ document.title = 'ILRM 工业实时监控'
         <RouterLink to="/realtime">实时值</RouterLink>
         <RouterLink to="/trend">趋势</RouterLink>
         <RouterLink to="/alarms">报警</RouterLink>
+        <RouterLink to="/audit">审计</RouterLink>
         <RouterLink to="/health">系统健康</RouterLink>
       </nav>
       <span class="conn" :class="{ stale: staleMs > 0 && !connected }">

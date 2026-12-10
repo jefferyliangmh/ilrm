@@ -56,3 +56,13 @@ export interface PointMeta {
   unit: string
   type: 'analog' | 'digital'
 }
+
+// 审计事件（后端 /api/audit，FR-SEC-01）
+export interface AuditEvent {
+  ts_ns: number
+  seq: number
+  actor_id: number
+  action: number
+  resource: number
+  result: number
+}

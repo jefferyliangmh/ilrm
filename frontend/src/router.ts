@@ -7,6 +7,7 @@ export const router = createRouter({
     { path: '/realtime', name: 'realtime', component: () => import('./views/RealtimeValuesView.vue'), meta: { title: '实时值' } },
     { path: '/trend', name: 'trend', component: () => import('./views/TrendView.vue'), meta: { title: '趋势' } },
     { path: '/alarms', name: 'alarms', component: () => import('./views/AlarmsView.vue'), meta: { title: '报警' } },
+    { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计' } },
     { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },
   ],
 })
