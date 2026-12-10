@@ -30,7 +30,8 @@ $testSrc = @(
   'tests\test_audit.cpp',
   'tests\test_cert_expiry.cpp',
   'tests\test_jwt.cpp',
-  'tests\test_retention.cpp'
+  'tests\test_retention.cpp',
+  'tests\test_failover.cpp'
 )
 
 $inc      = "/I `"$backend\include`" /I `"$backend\tests`""
