@@ -139,6 +139,7 @@ if(ILRM_BUILD_TESTS)
     tests/test_audit.cpp
     tests/test_cert_expiry.cpp
     tests/test_jwt.cpp
+    tests/test_retention.cpp
   )
   target_include_directories(ilrm_tests PRIVATE tests)
   target_link_libraries(ilrm_tests PRIVATE ilrm_core)
