@@ -70,6 +70,9 @@ ilrm::audit::AuditLog g_audit;
 ilrm::security::JwtVerifier g_jwt;
 bool g_jwt_ready = false;
 
+// ---- 画面配置（只读，rt-gateway「画面配置只读 API」）----
+std::string g_alarm_config = "{}";
+
 static void audit(uint16_t action, uint32_t resource, uint8_t result) {
   ilrm::audit::AuditEvent e;
   e.ts_ns = now_ns();
@@ -233,6 +236,8 @@ public:
   ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
   ADD_METHOD_TO(ApiController::stats, "/stats", Get);
   ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
+  ADD_METHOD_TO(ApiController::config, "/config", Get);
+  ADD_METHOD_TO(ApiController::config, "/api/config", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -378,6 +383,15 @@ public:
         respond(k200OK, body);
       });
     });
+  }
+
+  // 画面配置只读 API（rt-gateway「画面配置只读 API」）：返回报警配置（阈值/优先级/搁置规则）
+  void config(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(g_alarm_config);
+    cb(r);
   }
 
   // 历史查询：查 QuestDB（/exec），并把列式 dataset 变换为前端 {points,rows:[{t,v:[...]}]}
@@ -528,6 +542,15 @@ int main() {
       std::fprintf(stderr, "[gw] JWKS 加载 %s\n", g_jwt_ready ? "成功" : "失败");
     } else {
       std::fprintf(stderr, "[gw] JWKS 文件缺失（config/certs/jwks.json）\n");
+    }
+  }
+
+  // 加载画面配置（报警阈值/优先级，只读）
+  {
+    std::ifstream f("D:/RW/ilrm/config/alarm_config.json");
+    if (f) {
+      g_alarm_config = std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      std::fprintf(stderr, "[gw] 报警配置已加载\n");
     }
   }
 
