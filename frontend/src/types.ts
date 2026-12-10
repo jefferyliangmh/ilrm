@@ -48,3 +48,11 @@ export interface HistoryRow {
   t: number          // 源时间（ms）
   values: (number | null)[]
 }
+
+// 点元数据（后端 /api/points，含单位）
+export interface PointMeta {
+  id: number
+  name: string
+  unit: string
+  type: 'analog' | 'digital'
+}

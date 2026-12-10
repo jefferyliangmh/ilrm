@@ -93,6 +93,24 @@ bool verify_auth(const HttpRequestPtr& req, Json::Value& claims) {
   return true;
 }
 
+// 同步式 QuestDB /exec 查询（回调返回解析后的 JSON root）
+void questdb_query(const std::string& sql, std::function<void(bool, const Json::Value&)> cb) {
+  auto client = HttpClient::newHttpClient("http://127.0.0.1:9000");
+  auto qreq = HttpRequest::newHttpRequest();
+  qreq->setMethod(Get);
+  qreq->setPath("/exec");
+  qreq->setParameter("query", sql);
+  client->sendRequest(qreq, [cb](ReqResult result, const HttpResponsePtr& resp) {
+    Json::Value root;
+    if (result != ReqResult::Ok || !resp) { cb(false, root); return; }
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream ss(std::string(resp->getBody()));
+    if (!Json::parseFromStream(rb, ss, &root, &errs)) { cb(false, root); return; }
+    cb(true, root);
+  });
+}
+
 // ---- WebSocket 客户端集合（广播）----
 std::mutex g_ws_mu;
 std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
@@ -213,6 +231,8 @@ public:
   ADD_METHOD_TO(ApiController::audit_list, "/api/audit", Get);
   ADD_METHOD_TO(ApiController::auth_check, "/auth", Get);
   ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
+  ADD_METHOD_TO(ApiController::stats, "/stats", Get);
+  ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -309,6 +329,55 @@ public:
     for (size_t i = 0; i < roles.size(); i++) { if (i) body += ","; body += "\"" + roles[i] + "\""; }
     body += "]}";
     respond(k200OK, body);
+  }
+
+  // 点统计（最大/最小+时刻；报警次数占位 0，待报警落库后补齐）
+  void stats(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    const std::string point = req->getParameter("point");
+    const std::string from = req->getParameter("from");
+    const std::string to = req->getParameter("to");
+    uint64_t from_us = 0, to_us = 0;
+    try {
+      if (!from.empty()) from_us = std::stoull(from) / 1000ULL; // ns → µs
+      if (!to.empty()) to_us = std::stoull(to) / 1000ULL;
+    } catch (...) { respond(k400BadRequest, "{}"); return; }
+
+    const std::string base = "SELECT value_double, source_ts FROM samples WHERE point_id = " + point +
+        " AND ts >= " + std::to_string(from_us) + " AND ts <= " + std::to_string(to_us) +
+        " AND value_double IS NOT NULL ORDER BY value_double ";
+
+    questdb_query(base + "DESC LIMIT 1", [respond, base, point](bool ok, const Json::Value& root) {
+      double max_v = 0; uint64_t max_ts = 0; bool has = false;
+      if (ok && root.isMember("dataset") && root["dataset"].isArray() && !root["dataset"].empty()) {
+        const Json::Value& row = root["dataset"][0];
+        max_v = row[0].asDouble();
+        max_ts = row[1].asUInt64() / 1'000'000ULL; // ns → ms
+        has = true;
+      }
+      questdb_query(base + "ASC LIMIT 1", [respond, point, max_v, max_ts, has](bool ok2, const Json::Value& root2) {
+        double min_v = 0; uint64_t min_ts = 0; bool has2 = false;
+        if (ok2 && root2.isMember("dataset") && root2["dataset"].isArray() && !root2["dataset"].empty()) {
+          const Json::Value& row = root2["dataset"][0];
+          min_v = row[0].asDouble();
+          min_ts = row[1].asUInt64() / 1'000'000ULL;
+          has2 = true;
+        }
+        const std::string body = "{\"point\":" + point +
+            ",\"max\":" + (has ? std::to_string(max_v) : "null") +
+            ",\"maxT\":" + std::to_string(max_ts) +
+            ",\"min\":" + (has2 ? std::to_string(min_v) : "null") +
+            ",\"minT\":" + std::to_string(min_ts) +
+            ",\"alarmCount\":0}";
+        respond(k200OK, body);
+      });
+    });
   }
 
   // 历史查询：查 QuestDB（/exec），并把列式 dataset 变换为前端 {points,rows:[{t,v:[...]}]}

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef, computed } from 'vue'
 import type { Sample } from '../types'
 import { RealtimeClient } from '../api/ws'
+import { http } from '../api/http'
 
 // 最新值扁平缓冲（10k 点扩展）：类型数组按 point_id 索引，禁止深度响应式。
 // 批量更新后 version++（shallowRef）触发一次重渲染，而非逐点触发（SRS FR-HMI-06 / 高频数据禁进深度响应式）。
@@ -12,6 +13,7 @@ const quality = new Uint8Array(MAX_POINTS + 1)    // 0=BAD 1=UNCERTAIN 2=GOOD
 const isBool = new Uint8Array(MAX_POINTS + 1)     // 1=数字量
 const sourceTsMs = new Float64Array(MAX_POINTS + 1) // 源时间 ms
 const hasPoint = new Uint8Array(MAX_POINTS + 1)   // 1=该点已有值
+const unitOf = new Array<string>(MAX_POINTS + 1).fill('') // 单位（元数据，一次性加载）
 
 const QUALITY_NAMES = ['BAD', 'UNCERTAIN', 'GOOD']
 
@@ -51,11 +53,18 @@ export const usePoints = defineStore('points', () => {
   function start() {
     client.connect()
     setInterval(() => (now.value = Date.now()), 1000)
+    // 加载点元数据（单位）
+    http.points()
+      .then((r) => { for (const p of r.points) { if (p.id <= MAX_POINTS) unitOf[p.id] = p.unit } })
+      .catch(() => { /* 元数据加载失败不阻塞实时 */ })
   }
 
   // ---- 访问器 ----
   function nameOf(id: number): string {
     return 'p' + String(id).padStart(4, '0')
+  }
+  function getUnit(id: number): string {
+    return unitOf[id] || ''
   }
   function getValue(id: number): number | null {
     return hasPoint[id] ? values[id] : null
@@ -74,7 +83,7 @@ export const usePoints = defineStore('points', () => {
   return {
     version, pointCount, connected, staleMs,
     values, quality, isBool, hasPoint, sourceTsMs,
-    nameOf, getValue, getQualityName, formatValue, timeOf,
+    nameOf, getUnit, getValue, getQualityName, formatValue, timeOf,
     start,
   }
 })

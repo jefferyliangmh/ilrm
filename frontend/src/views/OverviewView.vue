@@ -31,6 +31,7 @@ const unackHigh = computed(() => alarms.unackHigh.length)
           <div class="name">{{ points.nameOf(id) }}</div>
           <div class="num">
             <span :class="'q-' + points.getQualityName(id).toLowerCase()">{{ points.formatValue(id) }}</span>
+            <span v-if="points.getUnit(id)" class="unit">{{ points.getUnit(id) }}</span>
           </div>
           <div class="meta">{{ points.getQualityName(id) }} · {{ points.timeOf(id) }}</div>
         </div>
@@ -55,5 +56,6 @@ const unackHigh = computed(() => alarms.unackHigh.length)
 .card { border: 1px solid var(--line); padding: 8px 10px; border-radius: 4px; }
 .name { color: var(--muted); font-size: 12px; }
 .num { font-size: 22px; font-weight: 600; }
+.unit { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
 .meta { font-size: 12px; color: var(--muted); }
 </style>
