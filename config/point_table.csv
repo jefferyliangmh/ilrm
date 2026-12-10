@@ -1,0 +1,5 @@
+point_id,display_name,data_type,unit,range_low,range_high,acquisition_mode,deadband,equipment,responsibility_area
+1,反应器温度,double,degC,0,200,cycle,0.5,R-101,工艺
+2,反应器压力,double,bar,0,20,cycle,0.05,R-101,工艺
+3,进料泵运行状态,bool,,0,1,cycle,,P-101,设备
+4,反应器液位,double,%,0,100,cycle,0.2,R-101,工艺

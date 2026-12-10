@@ -1,0 +1,12 @@
+import { createRouter, createWebHistory } from 'vue-router'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', name: 'overview', component: () => import('./views/OverviewView.vue'), meta: { title: '概览' } },
+    { path: '/realtime', name: 'realtime', component: () => import('./views/RealtimeValuesView.vue'), meta: { title: '实时值' } },
+    { path: '/trend', name: 'trend', component: () => import('./views/TrendView.vue'), meta: { title: '趋势' } },
+    { path: '/alarms', name: 'alarms', component: () => import('./views/AlarmsView.vue'), meta: { title: '报警' } },
+    { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },
+  ],
+})

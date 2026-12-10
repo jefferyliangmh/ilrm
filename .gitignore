@@ -1,0 +1,13 @@
+# 构建产物
+build/
+
+# 前端依赖与构建
+frontend/node_modules/
+frontend/dist/
+
+# 生成的证书/密钥/JWKS（cert_gen 可重建；私钥不入库）
+config/certs/
+
+# 日志与临时文件
+*.log
+*.bin

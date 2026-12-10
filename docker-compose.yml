@@ -1,0 +1,61 @@
+# ILRM 中间件编排：QuestDB（时序）、PostgreSQL（事务）、EMQX（MQTT/Sparkplug）、Keycloak（OIDC）。
+# 生产须锁定镜像版本、配置 TLS 证书与持久化（见概要设计 §15、§18）。此处为开发/联调基线。
+services:
+  questdb:
+    image: questdb/questdb:10.2.0
+    container_name: ilrm-questdb
+    ports:
+      - "9000:9000"   # REST / SQL
+      - "9009:9009"   # InfluxDB Line Protocol (ILP) TCP —— hist-writer 写入端口
+      - "8812:8812"   # PostgreSQL wire protocol
+    volumes:
+      - questdb_data:/root/.questdb
+    environment:
+      QDB_LINE_DEFAULT_PARTITION_BY: DAY
+
+  postgres:
+    image: postgres:16
+    container_name: ilrm-postgres
+    environment:
+      POSTGRES_USER: ilrm
+      POSTGRES_PASSWORD: ilrm_dev_password
+      POSTGRES_DB: ilrm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  emqx:
+    image: emqx/emqx:5.8
+    container_name: ilrm-emqx
+    ports:
+      - "1883:1883"   # MQTT（生产走 8883 TLS）
+      - "8883:8883"   # MQTT over TLS
+      - "18083:18083" # Dashboard
+    volumes:
+      - emqx_data:/opt/emqx/data
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: ilrm-keycloak
+    command: start-dev
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    ports:
+      - "8180:8080"
+
+  # mTLS 反向代理（客户端证书互认后反代到网关 HTTP 8080）
+  nginx:
+    image: nginx:1.27
+    container_name: ilrm-nginx
+    ports:
+      - "9443:8443"
+    volumes:
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/certs:/certs:ro
+
+volumes:
+  questdb_data:
+  pg_data:
+  emqx_data:

@@ -1,0 +1,478 @@
+// 实时网关（rt-gateway）生产实现：订阅 EMQX Sparkplug 实时 → 快照/增量 → WebSocket；
+// 历史查询走 QuestDB（/history）；REST 最小集（/health /points /alarms）。
+// 数据流：uns-edge(Sparkplug→EMQX) → gateway(EMQX→WebSocket→浏览器)，hist-writer(EMQX→QuestDB)。
+#include <drogon/drogon.h>
+#include <drogon/HttpClient.h>
+#include <drogon/HttpController.h>
+#include <drogon/WebSocketController.h>
+#include <MQTTClient.h>
+#include <json/json.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <shared_mutex>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "ilrm/common/sample.hpp"
+#include "ilrm/audit/audit.hpp"
+#include "ilrm/security/jwt_verify.hpp"
+#include "ilrm/sim/points.hpp"
+#include "ilrm/sparkplug/sparkplug.hpp"
+
+using namespace drogon;
+using namespace ilrm;
+using namespace ilrm::sparkplug;
+
+namespace {
+
+// ---- 最新值快照（线程安全）----
+class SnapshotStore {
+public:
+  void put(const Sample& s) {
+    std::unique_lock lk(mu_);
+    map_[s.point_id] = s;
+  }
+  [[nodiscard]] std::vector<Sample> all() const {
+    std::shared_lock lk(mu_);
+    std::vector<Sample> v;
+    v.reserve(map_.size());
+    for (const auto& kv : map_) v.push_back(kv.second);
+    return v;
+  }
+  [[nodiscard]] size_t size() const {
+    std::shared_lock lk(mu_);
+    return map_.size();
+  }
+private:
+  mutable std::shared_mutex mu_;
+  std::unordered_map<uint64_t, Sample> map_;
+};
+
+SnapshotStore g_snapshot;
+
+uint64_t now_ns(); // 前置声明（audit 在 now_ns 定义前使用）
+
+// ---- 审计日志（FR-SEC-01 不可否认）----
+ilrm::audit::AuditLog g_audit;
+
+// ---- JWT 验证器（OIDC 资源服务器，FR-SEC-02/03）----
+ilrm::security::JwtVerifier g_jwt;
+bool g_jwt_ready = false;
+
+static void audit(uint16_t action, uint32_t resource, uint8_t result) {
+  ilrm::audit::AuditEvent e;
+  e.ts_ns = now_ns();
+  e.actor_id = 0; // 匿名（OIDC 接入后填真实用户 ID）
+  e.action = action;
+  e.resource = resource;
+  e.result = result;
+  g_audit.record(e);
+}
+
+// 校验 Authorization: Bearer <token>，成功返回 claims（FR-SEC-02）
+bool verify_auth(const HttpRequestPtr& req, Json::Value& claims) {
+  const std::string auth = req->getHeader("Authorization");
+  const std::string prefix = "Bearer ";
+  if (auth.compare(0, prefix.size(), prefix) != 0) return false;
+  const std::string token = auth.substr(prefix.size());
+  if (!g_jwt_ready || !g_jwt.verify(token, claims)) return false;
+  if (claims.isMember("exp") &&
+      ilrm::security::jwt_expired(claims["exp"].asUInt64(), now_ns() / 1'000'000'000ULL))
+    return false;
+  return true;
+}
+
+// ---- WebSocket 客户端集合（广播）----
+std::mutex g_ws_mu;
+std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
+
+// ---- JSON 序列化（与前端 types.ts 对齐：camelCase）----
+std::string sample_json(const Sample& s) {
+  char buf[256];
+  const char* q = quality_name(static_cast<Quality>(s.quality));
+  std::snprintf(buf, sizeof buf,
+    "{\"pointId\":%llu,\"ingressTsNs\":%llu,\"sourceTsNs\":%llu,\"quality\":\"%s\","
+    "\"statusCode\":%u,\"sequence\":%llu,\"value\":",
+    static_cast<unsigned long long>(s.point_id),
+    static_cast<unsigned long long>(s.ingress_ts_ns),
+    static_cast<unsigned long long>(s.source_ts_ns),
+    q, s.status_code,
+    static_cast<unsigned long long>(s.sequence));
+  std::string out = buf;
+  switch (static_cast<ValueType>(s.value_type)) {
+    case ValueType::Bool: out += (s.value_bool ? "true" : "false"); break;
+    case ValueType::Int64: out += std::to_string(s.value_int); break;
+    case ValueType::Double: { char d[40]; std::snprintf(d, sizeof d, "%.6f", s.value_double); out += d; break; }
+    case ValueType::Enum: out += std::to_string(s.value_enum); break;
+  }
+  out += "}";
+  return out;
+}
+
+uint64_t now_ns() {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+// 度量名 → 点 ID（p<id> 解析；生产由 NBIRTH alias 绑定）
+uint64_t point_id_of(const std::string& name) {
+  return ilrm::sim::point_id_of(name);
+}
+
+// ---- MQTT 订阅线程（EMQX Sparkplug → 快照 + 广播）----
+std::atomic<bool> g_stop{false};
+
+void mqtt_thread_fn() {
+  MQTTClient client;
+  int rc = MQTTClient_create(&client, "tcp://127.0.0.1:1883", "ilrm-gateway",
+                             MQTTCLIENT_PERSISTENCE_NONE, nullptr);
+  if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT create 失败 rc=%d\n", rc); return; }
+  MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
+  conn.cleansession = 1;
+  conn.keepAliveInterval = 20;
+  rc = MQTTClient_connect(client, &conn);
+  if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT connect 失败 rc=%d\n", rc); return; }
+  const std::string topic = "spBv1.0/ilrm/NDATA/+"; // 通配：所有边缘节点（uns-edge / acq-opcua 等）
+  rc = MQTTClient_subscribe(client, topic.c_str(), 0);
+  if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT subscribe 失败 rc=%d\n", rc); return; }
+  std::fprintf(stderr, "[gw] 订阅 %s\n", topic.c_str());
+
+  uint64_t seq = 0;
+  while (!g_stop) {
+    char* t = nullptr;
+    int tlen = 0;
+    MQTTClient_message* msg = nullptr;
+    rc = MQTTClient_receive(client, &t, &tlen, &msg, 5000);
+    if (rc != MQTTCLIENT_SUCCESS || !msg) continue;
+
+    Payload p;
+    if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
+      const uint64_t ingress = now_ns();
+      std::string delta = "{\"kind\":\"DELTA\",\"samples\":[";
+      bool first = true;
+      for (const auto& m : p.metrics) {
+        const uint64_t pid = point_id_of(m.name);
+        if (pid == 0) continue;
+        Sample s;
+        s.point_id = pid;
+        s.ingress_ts_ns = ingress;
+        s.source_ts_ns = (m.timestamp ? m.timestamp : p.timestamp) * 1'000'000ULL;
+        s.quality = static_cast<uint8_t>(Quality::Good);
+        s.time_valid = 1;
+        s.sequence = ++seq;
+        switch (m.kind) {
+          case Metric::Kind::Double: s.value_type = static_cast<uint8_t>(ValueType::Double); s.value_double = m.double_value; break;
+          case Metric::Kind::Bool: s.value_type = static_cast<uint8_t>(ValueType::Bool); s.value_bool = m.boolean_value ? 1 : 0; break;
+          case Metric::Kind::Int64: s.value_type = static_cast<uint8_t>(ValueType::Int64); s.value_int = m.int_value; break;
+          default: continue;
+        }
+        g_snapshot.put(s);
+        if (!first) delta += ",";
+        first = false;
+        delta += sample_json(s);
+      }
+      delta += "]}";
+      // 广播增量
+      std::lock_guard<std::mutex> lk(g_ws_mu);
+      for (const auto& ws : g_ws_clients) {
+        if (ws) ws->send(delta);
+      }
+    }
+    MQTTClient_freeMessage(&msg);
+    MQTTClient_free(t);
+  }
+  MQTTClient_disconnect(client, 1000);
+  MQTTClient_destroy(&client);
+}
+
+// ---- REST 控制器 ----
+class ApiController : public HttpController<ApiController> {
+public:
+  METHOD_LIST_BEGIN
+  ADD_METHOD_TO(ApiController::health, "/health", Get);
+  ADD_METHOD_TO(ApiController::health, "/api/health", Get);
+  ADD_METHOD_TO(ApiController::points, "/points", Get);
+  ADD_METHOD_TO(ApiController::points, "/api/points", Get);
+  ADD_METHOD_TO(ApiController::alarms, "/alarms", Get);
+  ADD_METHOD_TO(ApiController::alarms, "/api/alarms", Get);
+  ADD_METHOD_TO(ApiController::history, "/history", Get);
+  ADD_METHOD_TO(ApiController::history, "/api/history", Get);
+  ADD_METHOD_TO(ApiController::audit_list, "/audit", Get);
+  ADD_METHOD_TO(ApiController::audit_list, "/api/audit", Get);
+  ADD_METHOD_TO(ApiController::auth_check, "/auth", Get);
+  ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
+  METHOD_LIST_END
+
+  void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_TEXT_PLAIN);
+    r->setBody("ok");
+    cb(r);
+  }
+
+  void points(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    audit(static_cast<uint16_t>(ilrm::audit::Action::Query), 0,
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    // 返回点元数据（id/name/unit/type），供前端展示单位（按 id 排序）
+    auto samples = g_snapshot.all();
+    std::sort(samples.begin(), samples.end(),
+              [](const Sample& a, const Sample& b) { return a.point_id < b.point_id; });
+    std::string body = "{\"count\":" + std::to_string(samples.size()) + ",\"points\":[";
+    bool first = true;
+    for (const auto& s : samples) {
+      if (!first) body += ",";
+      first = false;
+      const bool digital = (static_cast<ValueType>(s.value_type) == ValueType::Bool);
+      body += "{\"id\":" + std::to_string(s.point_id) +
+              ",\"name\":\"" + ilrm::sim::point_name(s.point_id) + "\"" +
+              ",\"unit\":\"" + ilrm::sim::point_unit(s.point_id) + "\"" +
+              ",\"type\":\"" + std::string(digital ? "digital" : "analog") + "\"}";
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  void alarms(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody("{\"alarms\":[]}"); // 生产从 PostgreSQL alarm_event 查询
+    cb(r);
+  }
+
+  // 审计日志查询（FR-SEC-01）：返回最近 100 条
+  void audit_list(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    // RBAC：需有效 JWT（FR-SEC-03 演示；生产按角色细分）
+    Json::Value claims;
+    if (!verify_auth(req, claims)) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(k401Unauthorized);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody("{\"error\":\"unauthorized\"}");
+      cb(r);
+      return;
+    }
+    const auto events = g_audit.recent(100);
+    std::string body = "{\"audit\":[";
+    bool first = true;
+    for (const auto& e : events) {
+      if (!first) body += ",";
+      first = false;
+      body += "{\"ts_ns\":" + std::to_string(e.ts_ns) +
+              ",\"seq\":" + std::to_string(e.seq) +
+              ",\"actor_id\":" + std::to_string(e.actor_id) +
+              ",\"action\":" + std::to_string(e.action) +
+              ",\"resource\":" + std::to_string(e.resource) +
+              ",\"result\":" + std::to_string(e.result) + "}";
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // OIDC 认证检查（FR-SEC-02）：校验 Bearer token，返回 sub + 角色
+  void auth_check(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    Json::Value claims;
+    if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
+    const std::string sub = claims.isMember("preferred_username")
+        ? claims["preferred_username"].asString()
+        : (claims.isMember("sub") ? claims["sub"].asString() : "");
+    std::string body = "{\"sub\":\"" + sub + "\",\"roles\":[";
+    const auto roles = ilrm::security::JwtVerifier::roles_of(claims);
+    for (size_t i = 0; i < roles.size(); i++) { if (i) body += ","; body += "\"" + roles[i] + "\""; }
+    body += "]}";
+    respond(k200OK, body);
+  }
+
+  // 历史查询：查 QuestDB（/exec），并把列式 dataset 变换为前端 {points,rows:[{t,v:[...]}]}
+  void history(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    audit(static_cast<uint16_t>(ilrm::audit::Action::Query), 0,
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    const std::string points = req->getParameter("points");
+    const std::string from = req->getParameter("from");
+    const std::string to = req->getParameter("to");
+
+    // 解析点列表
+    std::vector<uint64_t> plist;
+    {
+      size_t start = 0;
+      while (start <= points.size()) {
+        const size_t comma = points.find(',', start);
+        const std::string tok = points.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (!tok.empty()) plist.push_back(std::stoull(tok));
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+      }
+    }
+    std::string in_list;
+    for (size_t i = 0; i < plist.size(); i++) { if (i) in_list += ","; in_list += std::to_string(plist[i]); }
+
+    // 按时间戳对齐：ts(ms) → point_id → 值字符串
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+
+    // 前端 from/to 为纳秒；QuestDB 指定时间戳 ts 为微秒（ILP 纳秒写入被 QuestDB 截断为微秒）
+    uint64_t from_ns = 0, to_ns = 0;
+    try {
+      if (!from.empty()) from_ns = std::stoull(from);
+      if (!to.empty()) to_ns = std::stoull(to);
+    } catch (...) {
+      respond(k400BadRequest, "{\"points\":[],\"rows\":[]}");
+      return;
+    }
+    const uint64_t from_us = from_ns / 1000ULL;
+    const uint64_t to_us = to_ns / 1000ULL;
+    const std::string sql = "SELECT CAST(ts AS LONG) AS ts, point_id, value_double, value_bool, value_long FROM samples "
+                            "WHERE point_id IN (" + in_list + ") AND ts >= " + std::to_string(from_us) +
+                            " AND ts <= " + std::to_string(to_us) + " ORDER BY ts";
+
+    auto client = HttpClient::newHttpClient("http://127.0.0.1:9000");
+    auto qreq = HttpRequest::newHttpRequest();
+    qreq->setMethod(Get);
+    qreq->setPath("/exec");
+    qreq->setParameter("query", sql);
+    client->sendRequest(qreq, [respond, plist](ReqResult result, const HttpResponsePtr& resp) {
+      if (result != ReqResult::Ok || !resp) { respond(k500InternalServerError, "{}"); return; }
+
+      Json::Value root;
+      Json::CharReaderBuilder rbuilder;
+      std::string errs;
+      std::istringstream ss(std::string(resp->getBody()));
+      if (!Json::parseFromStream(rbuilder, ss, &root, &errs)) { respond(k500InternalServerError, "{}"); return; }
+      if (!root.isMember("dataset") || !root["dataset"].isArray()) { respond(k200OK, "{\"points\":[],\"rows\":[]}"); return; }
+
+      const Json::Value& ds = root["dataset"];
+      // dataset 是行主序：每行 [ts, point_id, value_double, value_bool, value_long]
+      std::map<uint64_t, std::unordered_map<uint64_t, std::string>> by_ts;
+      const Json::ArrayIndex n = ds.size();
+      for (Json::ArrayIndex i = 0; i < n; i++) {
+        const Json::Value& row = ds[i];
+        const uint64_t ts = row[0].asUInt64();  // ns
+        const uint64_t pid = row[1].asUInt64();
+        std::string v = "null";
+        if (row[2].isNumeric()) v = row[2].asString();                     // 模拟量 double
+        else if (row[3].isBool()) v = row[3].asBool() ? "1" : "0";         // 数字量 bool
+        else if (row[4].isNumeric()) v = std::to_string(row[4].asInt64()); // int64
+        by_ts[ts][pid] = v;
+      }
+
+      std::string rows;
+      bool first_row = true;
+      for (const auto& [ts, pmap] : by_ts) {
+        if (!first_row) rows += ",";
+        first_row = false;
+        rows += "{\"t\":" + std::to_string(ts / 1000ULL) + ",\"v\":[";  // ts 为微秒 → 毫秒
+        for (size_t j = 0; j < plist.size(); j++) {
+          if (j) rows += ",";
+          auto it = pmap.find(plist[j]);
+          rows += (it != pmap.end()) ? it->second : "null";
+        }
+        rows += "]}";
+      }
+      std::string body = "{\"points\":[";
+      for (size_t j = 0; j < plist.size(); j++) { if (j) body += ","; body += std::to_string(plist[j]); }
+      body += "],\"rows\":[" + rows + "]}";
+      respond(k200OK, body);
+    });
+  }
+};
+
+// ---- WebSocket 控制器 ----
+class RealtimeWS : public WebSocketController<RealtimeWS> {
+public:
+  void handleNewConnection(const HttpRequestPtr&, const WebSocketConnectionPtr& ws) override {
+    {
+      std::lock_guard<std::mutex> lk(g_ws_mu);
+      g_ws_clients.insert(ws);
+    }
+    // 先发快照
+    std::string snap = "{\"kind\":\"SNAPSHOT\",\"samples\":[";
+    bool first = true;
+    for (const auto& s : g_snapshot.all()) {
+      if (!first) snap += ",";
+      first = false;
+      snap += sample_json(s);
+    }
+    snap += "]}";
+    ws->send(snap);
+  }
+
+  void handleNewMessage(const WebSocketConnectionPtr&, std::string&&, const WebSocketMessageType&) override {
+    // 订阅请求（首帧）忽略；生产按 FR-RT-05 做订阅集与上限裁决
+  }
+
+  void handleConnectionClosed(const WebSocketConnectionPtr& ws) override {
+    std::lock_guard<std::mutex> lk(g_ws_mu);
+    g_ws_clients.erase(ws);
+  }
+
+  WS_PATH_LIST_BEGIN
+  WS_PATH_ADD("/ws");
+  WS_PATH_LIST_END
+};
+
+} // namespace
+
+int main() {
+  // 启动 MQTT 订阅线程（生产后端数据源）
+  std::thread mqtt(mqtt_thread_fn);
+  mqtt.detach();
+
+  // 加载 OIDC JWKS（Keycloak 公钥，用于 JWT 签名验证，FR-SEC-02）
+  {
+    std::ifstream f("D:/RW/ilrm/config/certs/jwks.json");
+    if (f) {
+      std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      g_jwt_ready = g_jwt.load_jwks(json);
+      std::fprintf(stderr, "[gw] JWKS 加载 %s\n", g_jwt_ready ? "成功" : "失败");
+    } else {
+      std::fprintf(stderr, "[gw] JWKS 文件缺失（config/certs/jwks.json）\n");
+    }
+  }
+
+  // 托管前端静态文件（生产由网关直接服务；未匹配控制器的请求回落静态文件）
+  // 注：完整 mTLS（客户端证书验证）经 SSL_CONF_cmd（VerifyMode=Request + ClientCAFile）
+  // 实测未在 Drogon 生效（无证书仍返回 200）；生产建议由反向代理(nginx)做 mTLS 终结。
+  // 此处保留服务端 TLS（HTTPS）。
+  app().setDocumentRoot("D:/RW/ilrm/frontend/dist")
+      .setStaticFilesCacheTime(0)
+      .setSSLFiles("D:/RW/ilrm/config/certs/server.crt", "D:/RW/ilrm/config/certs/server.key")
+      .addListener("0.0.0.0", 8080)          // HTTP（浏览器用）
+      .addListener("0.0.0.0", 8443, true)    // HTTPS（服务端 TLS）
+      .setThreadNum(4)
+      .run();
+  g_stop = true;
+  return 0;
+}

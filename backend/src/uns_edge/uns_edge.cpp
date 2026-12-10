@@ -1,0 +1,131 @@
+// Sparkplug 边缘节点（uns-edge，阶段 2 厂级总线）：模拟器 → Sparkplug B(NBIRTH/NDATA/NDEATH) → EMQX。
+// 用 paho-mqtt（同步客户端）+ 手写 Sparkplug protobuf 编码器（ilrm/sparkplug/sparkplug.hpp）。
+// 生产采集进程从 OPC UA/Modbus 取数后走同一路径；本文件用模拟器作为占位数据源。
+#include <MQTTClient.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <thread>
+
+#include "ilrm/sim/simulator.hpp"
+#include "ilrm/sim/points.hpp"
+#include "ilrm/sparkplug/sparkplug.hpp"
+
+using namespace ilrm;
+using namespace ilrm::sim;
+using namespace ilrm::sparkplug;
+
+namespace {
+std::atomic<bool> g_stop{false};
+void on_signal(int) { g_stop = true; }
+
+// 主题（Sparkplug 3.0 命名空间 spBv1.0，group/msg/edge 标识稳定，不用主机名）
+const char* kGroup = "ilrm";
+const char* kEdgeId = "ilrm-collector-1";
+
+std::string topic(const char* msg) {
+  return std::string("spBv1.0/") + kGroup + "/" + msg + "/" + kEdgeId;
+}
+
+uint64_t now_ms() {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count());
+}
+} // namespace
+
+int main() {
+  std::signal(SIGINT, on_signal);
+#ifdef SIGTERM
+  std::signal(SIGTERM, on_signal);
+#endif
+
+  const std::string address = "tcp://127.0.0.1:1883";
+  const std::string client_id = kEdgeId;
+
+  // 模拟器：300 点（每第 5 个数字量，其余模拟量），墙钟时间基准
+  SimConfig sc;
+  sc.interval_ns = 1'000'000'000ULL; // 1 s
+  sc.base_time_ns = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count());
+  sc.points = make_demo_points(300);
+  Simulator sim(sc);
+
+  MQTTClient client;
+  int rc = MQTTClient_create(&client, address.c_str(), client_id.c_str(),
+                             MQTTCLIENT_PERSISTENCE_NONE, nullptr);
+  if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT create 失败 rc=%d\n", rc); return 1; }
+
+  // 遗嘱消息 = NDEATH（FR-UNS-04）
+  const std::string death_topic = topic("NDEATH");
+  MQTTClient_willOptions will = MQTTClient_willOptions_initializer;
+  will.topicName = death_topic.c_str();
+  will.message = nullptr;
+  will.qos = 0;
+  will.retained = 0;
+
+  MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer5; // MQTT 5 专用初始化器（FR-UNS-04）
+  conn.keepAliveInterval = 20;
+  conn.will = &will;
+
+  rc = MQTTClient_connect(client, &conn);
+  if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT connect 失败 rc=%d\n", rc); return 2; }
+  std::fprintf(stderr, "[uns-edge] 已连接 EMQX %s，发布到 %s\n", address.c_str(), topic("NDATA").c_str());
+
+  // NBIRTH：节点出生证书（seq=0，度量定义：名称+数据类型，不带值）
+  {
+    Payload birth;
+    birth.seq = 0;
+    birth.timestamp = now_ms();
+    for (const auto& pt : sc.points) {
+      Metric m;
+      m.name = point_name(pt.point_id);
+      m.datatype = (pt.type == ValueType::Bool) ? DataType::Boolean : DataType::Double;
+      birth.metrics.push_back(std::move(m));
+    }
+    const std::string payload = birth.encode();
+    MQTTClient_deliveryToken dt;
+    MQTTProperties props = MQTTProperties_initializer;
+    MQTTResponse resp = MQTTClient_publish5(client, topic("NBIRTH").c_str(),
+                                            static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
+    if (resp.reasonCode != MQTTREASONCODE_SUCCESS)
+      std::fprintf(stderr, "NBIRTH 发布失败 reasonCode=%d\n", static_cast<int>(resp.reasonCode));
+  }
+
+  uint64_t seq = 0;
+  while (!g_stop) {
+    Payload data;
+    data.seq = ++seq;
+    for (const auto& s : sim.step()) {
+      data.timestamp = s.ingress_ts_ns / 1'000'000ULL;
+      switch (static_cast<ValueType>(s.value_type)) {
+        case ValueType::Double:
+          data.metrics.push_back(Metric::make_double(point_name(s.point_id), s.value_double));
+          break;
+        case ValueType::Bool:
+          data.metrics.push_back(Metric::make_bool(point_name(s.point_id), s.value_bool != 0));
+          break;
+        default: break;
+      }
+    }
+    const std::string payload = data.encode();
+    MQTTClient_deliveryToken dt;
+    MQTTProperties props = MQTTProperties_initializer;
+    MQTTResponse resp = MQTTClient_publish5(client, topic("NDATA").c_str(),
+                                            static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
+    if (resp.reasonCode != MQTTREASONCODE_SUCCESS)
+      std::fprintf(stderr, "NDATA 发布失败 reasonCode=%d\n", static_cast<int>(resp.reasonCode));
+    std::this_thread::sleep_for(std::chrono::nanoseconds(sc.interval_ns));
+  }
+
+  // 断开（触发 LWT 发布 NDEATH）
+  MQTTClient_disconnect(client, 1000);
+  MQTTClient_destroy(&client);
+  std::fprintf(stderr, "[uns-edge] 已断开，seq=%llu\n", static_cast<unsigned long long>(seq));
+  return 0;
+}

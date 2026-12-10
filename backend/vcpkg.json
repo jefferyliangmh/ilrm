@@ -1,0 +1,11 @@
+{
+  "name": "ilrm",
+  "version": "0.1.0",
+  "description": "工业长周期实时监控系统（ILRM）C++ 依赖清单。drogon=网关；paho-mqtt=Sparkplug 边缘节点；open62541=OPC UA 采集（阶段3）；libmodbus=Modbus 采集（阶段3后续）。",
+  "dependencies": [
+    "drogon",
+    "paho-mqtt",
+    "open62541",
+    "libmodbus"
+  ]
+}
