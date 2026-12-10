@@ -1,0 +1,2 @@
+# PowerShell 脚本保留 UTF-8 BOM（PowerShell 5.1 需 BOM 才能正确读取中文）
+*.ps1 -text

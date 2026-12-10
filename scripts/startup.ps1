@@ -1,4 +1,4 @@
-# ILRM 一键启动 + 验收脚本
+﻿# ILRM 一键启动 + 验收脚本
 # 用法：.\scripts\startup.ps1 [-SkipBuild] [-NoBrowser]
 # 流程：启动中间件(Docker) → 等待就绪 → 启动 uns-edge/hist-writer/gateway → 验收检查 → 打开浏览器
 param([switch]$SkipBuild, [switch]$NoBrowser)
