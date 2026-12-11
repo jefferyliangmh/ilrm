@@ -397,6 +397,8 @@ public:
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Get);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/ops/maintenance", Post);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Post);
+  ADD_METHOD_TO(ApiController::ops_logs, "/ops/logs", Get);
+  ADD_METHOD_TO(ApiController::ops_logs, "/api/ops/logs", Get);
   ADD_METHOD_TO(ApiController::gfx_list, "/gfx", Get);
   ADD_METHOD_TO(ApiController::gfx_list, "/api/gfx", Get);
   ADD_METHOD_TO(ApiController::gfx_save, "/gfx", Post);
@@ -690,6 +692,28 @@ public:
     r->setStatusCode(k200OK);
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody("{\"maintenance\":" + std::string(g_maintenance ? "true" : "false") + "}");
+    cb(r);
+  }
+
+  // 日志查询（FR-OPS-03）：读进程日志文件，按关键字过滤，返回最近 N 行（text/plain）
+  void ops_logs(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const std::string file = req->getParameter("file");   // 进程名（uns_edge/hist_writer/gateway/alarm_engine）
+    const std::string q = req->getParameter("q");         // 过滤关键字（空=全部）
+    const std::string name = file.empty() ? "gateway" : file;
+    const std::string path = "D:/RW/ilrm/build/logs/" + name + ".log";
+    std::ifstream f(path);
+    std::string body;
+    std::string line;
+    int shown = 0;
+    while (std::getline(f, line) && shown < 200) {        // 最多返回 200 行
+      if (!q.empty() && line.find(q) == std::string::npos) continue;
+      body += line + "\n";
+      shown++;
+    }
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_TEXT_PLAIN);
+    r->setBody(body.empty() ? ("（无日志，进程=" + name + "）") : body);
     cb(r);
   }
 

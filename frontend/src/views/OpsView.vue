@@ -29,7 +29,16 @@ function downloadDiag() {
   URL.revokeObjectURL(url)
 }
 
-onMounted(refresh)
+// 日志过滤（FR-OPS-03）：按进程 + 关键字查询
+const LOG_FILES = ['gateway', 'uns_edge', 'hist_writer', 'alarm_engine']
+const logFile = ref('gateway')
+const logQuery = ref('')
+const logText = ref('')
+async function loadLogs() {
+  try { logText.value = await http.opsLogs(logFile.value, logQuery.value) } catch (e) { logText.value = '加载失败：' + (e as Error).message }
+}
+
+onMounted(() => { refresh(); loadLogs() })
 </script>
 
 <template>
@@ -69,9 +78,21 @@ onMounted(refresh)
       </div>
     </div>
 
+    <!-- 日志过滤（FR-OPS-03：按进程 + 关键字） -->
+    <div class="panel log-panel">
+      <h4>日志过滤</h4>
+      <div class="log-toolbar">
+        <select v-model="logFile" @change="loadLogs">
+          <option v-for="f in LOG_FILES" :key="f" :value="f">{{ f }}</option>
+        </select>
+        <input v-model="logQuery" placeholder="关键字过滤（如 error/点/订阅）" @keyup.enter="loadLogs" />
+        <button @click="loadLogs">查询</button>
+      </div>
+      <pre class="log-box">{{ logText }}</pre>
+    </div>
+
     <p class="muted">
-      完整运维台（FR-OPS-02..12：日志过滤、诊断包、证书更换、备份恢复、升级回滚、维护模式、在线会话、容量预测、时间源）
-      在 WP7 后续步骤补齐；本页当前展示 FR-OBS-01 指标集 + FR-OPS-01 服务总览。
+      运维台已实现：总览/指标/诊断包/维护模式/备份/日志过滤/时间偏差；证书更换、升级回滚、在线会话、容量预测后续补齐。
     </p>
   </div>
 </template>
@@ -84,4 +105,9 @@ onMounted(refresh)
 .up { color: #1a7f37; font-weight: 600; }
 .down { color: var(--alarm-p1); font-weight: 600; }
 .err { color: var(--alarm-p1); }
+.log-panel { margin-top: 12px; }
+.log-toolbar { display: flex; gap: 8px; margin-bottom: 6px; }
+.log-toolbar input { flex: 1; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.log-toolbar select { padding: 4px 8px; }
+.log-box { background: #f5f2ea; padding: 10px; border-radius: 4px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
 </style>

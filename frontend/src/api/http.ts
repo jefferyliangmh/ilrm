@@ -70,6 +70,11 @@ export const http = {
   health: () => getJson<Health>('/health'),
   points: () => getJson<PointsResponse>('/points'),
   ops: () => getJson<OpsResponse>('/ops'),
+  opsLogs: async (file: string, q: string) => {
+    const res = await fetch(`${BASE}/ops/logs?file=${file}&q=${encodeURIComponent(q)}`)
+    if (!res.ok) throw new Error(`logs -> ${res.status}`)
+    return await res.text()
+  },
   alarms: () => getJson<{ alarms: AlarmDto[] }>('/alarms'),
   history: (pointIds: number[], fromNs: number, toNs: number) =>
     getJson<HistoryResponse>(`/history?points=${pointIds.join(',')}&from=${fromNs}&to=${toNs}`),
