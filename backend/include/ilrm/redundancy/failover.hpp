@@ -12,9 +12,11 @@ inline bool heartbeat_stale(uint64_t last_heartbeat_ns, uint64_t now_ns, uint64_
   return (now_ns - last_heartbeat_ns) >= timeout_ns;
 }
 
-// 主备切换：备份在检测到「主心跳超时」时晋升为主；主维持主（不主动让位）
+// 主备切换（备份节点角色仲裁）：备份在「主心跳超时」时晋升为主；晋升后在「主心跳恢复」时退位为备。
+// 主节点本身不跑此仲裁（主一直发布）；本函数仅用于备份节点决策「是否接管/让位」。
 inline Role failover(Role current, bool primary_heartbeat_stale) noexcept {
-  if (current == Role::Backup && primary_heartbeat_stale) return Role::Primary;
+  if (current == Role::Backup && primary_heartbeat_stale) return Role::Primary;   // 主失联 → 备份接管
+  if (current == Role::Primary && !primary_heartbeat_stale) return Role::Backup;  // 主恢复 → 备份退位
   return current;
 }
 

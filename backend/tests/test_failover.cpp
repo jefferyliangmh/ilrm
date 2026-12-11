@@ -12,9 +12,10 @@ TEST(heartbeat_stale_check) {
 }
 
 TEST(failover_backup_promotes) {
-  EXPECT_EQ(static_cast<int>(failover(Role::Backup, true)), static_cast<int>(Role::Primary));
-  EXPECT_EQ(static_cast<int>(failover(Role::Backup, false)), static_cast<int>(Role::Backup));
-  EXPECT_EQ(static_cast<int>(failover(Role::Primary, true)), static_cast<int>(Role::Primary));
+  EXPECT_EQ(static_cast<int>(failover(Role::Backup, true)), static_cast<int>(Role::Primary));   // 主失联 → 备份晋升
+  EXPECT_EQ(static_cast<int>(failover(Role::Backup, false)), static_cast<int>(Role::Backup));   // 主存活 → 备份保持
+  EXPECT_EQ(static_cast<int>(failover(Role::Primary, true)), static_cast<int>(Role::Primary));  // 晋升后主仍失联 → 保持接管
+  EXPECT_EQ(static_cast<int>(failover(Role::Primary, false)), static_cast<int>(Role::Backup));  // 主恢复 → 备份退位
 }
 
 TEST(arbitrate_split_brain) {
