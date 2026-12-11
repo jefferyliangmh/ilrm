@@ -297,6 +297,14 @@ void questdb_query(const std::string& sql, std::function<void(bool, const Json::
 std::mutex g_ws_mu;
 std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
 
+// 在线会话（FR-OPS-09）：WS 客户端 peer 地址 + 连接时间
+struct SessionInfo {
+  std::string peer;
+  uint64_t connected_at_ns;
+};
+std::mutex g_session_mu;
+std::unordered_map<WebSocketConnectionPtr, SessionInfo> g_sessions;
+
 // 广播发送队列（生产者：MQTT 回调；消费者：独立发送线程）。有界队列，满则丢弃旧帧（实时值允许丢帧）。
 struct BcastItem {
   std::string data;
@@ -1293,6 +1301,18 @@ public:
         ",\"diskFreeGB\":" + std::to_string(static_cast<int>(disk_free_gb())) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
+        ",\"sessions\":[";
+    {
+      // 在线会话详情（FR-OPS-09：谁/哪台/连接时刻）
+      std::lock_guard<std::mutex> lk(g_session_mu);
+      bool first = true;
+      for (const auto& [wsp, info] : g_sessions) {
+        if (!first) body += ",";
+        first = false;
+        body += "{\"peer\":\"" + info.peer + "\",\"connectedAtNs\":" + std::to_string(info.connected_at_ns) + "}";
+      }
+    }
+    body += "]" + std::string("") +
         ",\"auditEvents\":" + std::to_string(g_audit.size()) +
         ",\"alarmEvents\":" + std::to_string(alarm_total) + ",\"services\":[";
     for (size_t i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++) {
@@ -1414,6 +1434,11 @@ public:
       std::lock_guard<std::mutex> lk(g_ws_mu);
       g_ws_clients.insert(ws);
     }
+    {
+      // 记录在线会话（FR-OPS-09：谁/哪台）
+      std::lock_guard<std::mutex> lk(g_session_mu);
+      g_sessions[ws] = SessionInfo{ ws->peerAddr().toIpPort(), now_ns() };
+    }
     // 先发快照（FR-RT-02 二进制 Protobuf 帧：Frame{SNAPSHOT, payload=Snapshot 序列化}）
     const std::string bin = make_frame(ilrm::rt::Frame::SNAPSHOT, g_snapshot.all()).SerializeAsString();
     ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
@@ -1444,8 +1469,14 @@ public:
   }
 
   void handleConnectionClosed(const WebSocketConnectionPtr& ws) override {
-    std::lock_guard<std::mutex> lk(g_ws_mu);
-    g_ws_clients.erase(ws);
+    {
+      std::lock_guard<std::mutex> lk(g_ws_mu);
+      g_ws_clients.erase(ws);
+    }
+    {
+      std::lock_guard<std::mutex> lk(g_session_mu);
+      g_sessions.erase(ws);
+    }
   }
 
   WS_PATH_LIST_BEGIN

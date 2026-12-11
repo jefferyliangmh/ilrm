@@ -67,6 +67,18 @@ onMounted(() => { refresh(); loadLogs() })
         </table>
       </div>
 
+      <!-- 在线会话（FR-OPS-09） -->
+      <div class="panel">
+        <h4>在线会话（{{ ops.sessions?.length || 0 }}）</h4>
+        <table class="kv">
+          <tr v-for="(s, i) in ops.sessions" :key="i">
+            <td>{{ s.peer }}</td>
+            <td>{{ new Date(s.connectedAtNs / 1e6).toLocaleString() }}</td>
+          </tr>
+          <tr v-if="!ops.sessions?.length"><td colspan="2" class="muted">无在线会话</td></tr>
+        </table>
+      </div>
+
       <!-- 中间件服务状态（FR-OPS-01 进程/代理总览） -->
       <div class="panel">
         <h4>中间件服务</h4>

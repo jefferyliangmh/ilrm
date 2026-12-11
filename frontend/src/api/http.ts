@@ -36,6 +36,7 @@ export interface OpsResponse {
   diskFreeGB: number
   points: number
   wsClients: number
+  sessions: { peer: string; connectedAtNs: number }[]
   auditEvents: number
   alarmEvents: number
   services: { name: string; up: boolean }[]
