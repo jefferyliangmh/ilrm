@@ -29,6 +29,7 @@ export interface PointsResponse { count: number; points: PointMeta[] }
 // 运维台/自监控（后端 /api/ops，FR-OBS-01 指标集 + FR-OPS 服务状态）
 export interface OpsResponse {
   gateway: string
+  version: string
   certDays: number
   points: number
   wsClients: number

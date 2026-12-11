@@ -677,7 +677,8 @@ public:
       {"PostgreSQL 从库", 5433}, {"EMQX", 18083}, {"Keycloak", 8180},
     };
 
-    std::string body = "{\"gateway\":\"ok\",\"certDays\":" + std::to_string(cert_days) +
+    std::string body = "{\"gateway\":\"ok\",\"version\":\"" + g_config_version + "\"," +
+        "\"certDays\":" + std::to_string(cert_days) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"auditEvents\":" + std::to_string(g_audit.size()) +

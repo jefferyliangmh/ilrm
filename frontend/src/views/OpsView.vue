@@ -17,6 +17,18 @@ async function refresh() {
   }
 }
 
+// 一键诊断包（FR-OPS-04）：导出当前指标/服务/版本为 JSON 文件
+function downloadDiag() {
+  if (!ops.value) return
+  const blob = new Blob([JSON.stringify(ops.value, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'ilrm-diagnose-' + Date.now() + '.json'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 onMounted(refresh)
 </script>
 
@@ -25,6 +37,7 @@ onMounted(refresh)
     <div class="toolbar">
       <h3>运维台</h3>
       <button @click="refresh">刷新</button>
+      <button @click="downloadDiag" :disabled="!ops">下载诊断包</button>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
 
@@ -34,6 +47,7 @@ onMounted(refresh)
         <h4>系统指标</h4>
         <table class="kv">
           <tr><td>网关状态</td><td><span :class="ops.gateway === 'ok' ? 'up' : 'down'">{{ ops.gateway }}</span></td></tr>
+          <tr><td>发布包版本</td><td>{{ ops.version }}</td></tr>
           <tr><td>实时点数</td><td>{{ ops.points }}</td></tr>
           <tr><td>WebSocket 客户端</td><td>{{ ops.wsClients }}</td></tr>
           <tr><td>活跃报警</td><td>{{ ops.alarmEvents }}</td></tr>
