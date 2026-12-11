@@ -33,7 +33,8 @@ $testSrc = @(
   'tests\test_retention.cpp',
   'tests\test_failover.cpp',
   'tests\test_first_out.cpp',
-  'tests\test_scale.cpp'
+  'tests\test_scale.cpp',
+  'tests\test_capacity.cpp'
 )
 
 $inc      = "/I `"$backend\include`" /I `"$backend\tests`""
