@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
   ssl.enableServerCertAuth = 0;
   ssl.trustStore = nullptr;
+  ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
+  ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;
   if (MQTTClient_connect(client, &conn) != MQTTCLIENT_SUCCESS) {
     std::fprintf(stderr, "[modbus-rtu] MQTT connect 失败\n"); return 2;

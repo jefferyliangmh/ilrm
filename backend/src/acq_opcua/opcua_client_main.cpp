@@ -110,6 +110,8 @@ int main() {
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
   ssl.enableServerCertAuth = 0;
   ssl.trustStore = nullptr;
+  ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
+  ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;
   conn.will = &will;
   rc = MQTTClient_connect(client, &conn);

@@ -50,6 +50,8 @@ void mqtt_thread_fn() {
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
   ssl.enableServerCertAuth = 0;
   ssl.trustStore = nullptr;
+  ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
+  ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;
   if (MQTTClient_connect(client, &conn) != MQTTCLIENT_SUCCESS) return;
   if (MQTTClient_subscribe(client, "spBv1.0/ilrm/NDATA/+", 0) != MQTTCLIENT_SUCCESS) return;

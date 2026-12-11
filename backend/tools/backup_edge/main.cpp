@@ -80,6 +80,8 @@ int main() {
   MQTTClient_SSLOptions sub_ssl = MQTTClient_SSLOptions_initializer;
   sub_ssl.enableServerCertAuth = 0;
   sub_ssl.trustStore = nullptr;
+  sub_ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
+  sub_ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   sub_conn.ssl = &sub_ssl;
   rc = MQTTClient_connect(sub_client, &sub_conn);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "订阅 MQTT connect 失败 rc=%d\n", rc); return 2; }
@@ -126,6 +128,8 @@ int main() {
         MQTTClient_SSLOptions pub_ssl = MQTTClient_SSLOptions_initializer;
         pub_ssl.enableServerCertAuth = 0;
         pub_ssl.trustStore = nullptr;
+  pub_ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
+  pub_ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
         pub_conn.ssl = &pub_ssl;
         if (MQTTClient_connect(pub_client, &pub_conn) != MQTTCLIENT_SUCCESS) {
           std::fprintf(stderr, "[backup-edge] 发布 MQTT connect 失败\n");
