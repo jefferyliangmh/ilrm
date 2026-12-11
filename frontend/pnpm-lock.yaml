@@ -11,6 +11,21 @@ importers:
       '@antv/x6':
         specifier: ^3.1.8
         version: 3.1.8
+      '@antv/x6-plugin-clipboard':
+        specifier: ^3.0.0
+        version: 3.0.0(@antv/x6@3.1.8)
+      '@antv/x6-plugin-history':
+        specifier: ^2.2.4
+        version: 2.2.4(@antv/x6@3.1.8)
+      '@antv/x6-plugin-keyboard':
+        specifier: ^2.2.3
+        version: 2.2.3(@antv/x6@3.1.8)
+      '@antv/x6-plugin-selection':
+        specifier: ^2.2.2
+        version: 2.2.2(@antv/x6@3.1.8)
+      '@antv/x6-plugin-snapline':
+        specifier: 3.0.0
+        version: 3.0.0(@antv/x6@3.1.8)
       echarts:
         specifier: ^5.5.1
         version: 5.6.0
@@ -53,6 +68,33 @@ importers:
         version: 2.2.12(typescript@5.9.3)
 
 packages:
+
+  '@antv/x6-plugin-clipboard@3.0.0':
+    resolution: {integrity: sha512-fi8Sdz0xuE+6okhq9QplrVcALA3ow1/SCSzQB5e7DxpcKOztJreMOf3tR1cnrfkL1aOp7ckKAKTAhYbIDspC7A==}
+    deprecated: this package has been deprecated
+    peerDependencies:
+      '@antv/x6': ^3.x
+
+  '@antv/x6-plugin-history@2.2.4':
+    resolution: {integrity: sha512-9gHHvEW4Fla+1hxUV49zNgJyIMoV9CjVM52MrFgAJcvyRn1Kvxz4MfxiKlG+DEZUs+/zvfjl9pS6gJOd8laRkg==}
+    peerDependencies:
+      '@antv/x6': ^2.x
+
+  '@antv/x6-plugin-keyboard@2.2.3':
+    resolution: {integrity: sha512-pnCIC+mDyKKfkcDyLePfGxKVIqXBcldTgannITkHC1kc0IafRS1GMvzpvuDGrM5haRYd6Nwz8kjkJyHkJE4GPA==}
+    peerDependencies:
+      '@antv/x6': ^2.x
+
+  '@antv/x6-plugin-selection@2.2.2':
+    resolution: {integrity: sha512-s2gtR9Onlhr7HOHqyqg0d+4sG76JCcQEbvrZZ64XmSChlvieIPlC3YtH4dg1KMNhYIuBmBmpSum6S0eVTEiPQw==}
+    peerDependencies:
+      '@antv/x6': ^2.x
+
+  '@antv/x6-plugin-snapline@3.0.0':
+    resolution: {integrity: sha512-2CUbH40UHaPn7gnO0aMeef6pVT/DoGSFXrhZN07iC39IynCbR6x6MJpSZrZ17Hl834GpQvuGA7wVXJ8TJ1yAaw==}
+    deprecated: this package has been deprecated
+    peerDependencies:
+      '@antv/x6': ^3.x
 
   '@antv/x6@3.1.8':
     resolution: {integrity: sha512-JVGxBRmjnqDr7W7Ql5XWc6FUtFcy+QlFaV31cv0pHIeVIJmyYnB5rHmdzz93CY5lCS/XcNBtOnNIIq6JVgfZ5w==}
@@ -670,6 +712,27 @@ packages:
     resolution: {integrity: sha512-OFXkDJKcrlx5su2XbzJvj/34Q3m6PvyCZkVPHGYpcCJ52ek4U/ymZyfuV1nKE23AyBJ51E/6Yr0mhZ7xGTO4ag==}
 
 snapshots:
+
+  '@antv/x6-plugin-clipboard@3.0.0(@antv/x6@3.1.8)':
+    dependencies:
+      '@antv/x6': 3.1.8
+
+  '@antv/x6-plugin-history@2.2.4(@antv/x6@3.1.8)':
+    dependencies:
+      '@antv/x6': 3.1.8
+
+  '@antv/x6-plugin-keyboard@2.2.3(@antv/x6@3.1.8)':
+    dependencies:
+      '@antv/x6': 3.1.8
+      mousetrap: 1.6.5
+
+  '@antv/x6-plugin-selection@2.2.2(@antv/x6@3.1.8)':
+    dependencies:
+      '@antv/x6': 3.1.8
+
+  '@antv/x6-plugin-snapline@3.0.0(@antv/x6@3.1.8)':
+    dependencies:
+      '@antv/x6': 3.1.8
 
   '@antv/x6@3.1.8':
     dependencies:

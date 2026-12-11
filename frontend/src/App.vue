@@ -28,16 +28,12 @@ onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
     <header class="topbar">
       <span class="brand">ILRM 工业实时监控</span>
       <nav>
-        <!-- 前台监控（操作员站：只读运行态，无编辑，FR-UX-13） -->
-        <span class="grp">监控</span>
         <RouterLink to="/">概览</RouterLink>
         <RouterLink to="/realtime">实时值</RouterLink>
         <RouterLink to="/trend">趋势</RouterLink>
         <RouterLink to="/gfx">组态</RouterLink>
         <RouterLink to="/workspace">同屏</RouterLink>
         <RouterLink to="/alarms">报警</RouterLink>
-        <!-- 后台管理（工程师站：编辑/配置/运维） -->
-        <span class="grp">后台</span>
         <RouterLink to="/gfx-editor">编辑器</RouterLink>
         <RouterLink to="/config">配置</RouterLink>
         <RouterLink to="/audit">审计</RouterLink>

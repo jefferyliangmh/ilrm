@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// 组态图形编辑器（FR-GFX-04）：基于 AntV X6 图编辑引擎（成熟底座，不重复造轮子）。
-// X6 提供：拖拽/框选/缩放/对齐吸附/撤销重做/快捷键/JSON 序列化/图形面板。
-// 本文件封装：ILRM 工业图元 + 点绑定 + 属性面板 + 保存到 gfx_screen 表。
+// 组态图形编辑器（FR-GFX-04）：基于 AntV X6 图编辑引擎（成熟底座），全部交互用 X6 自身能力，不手动造底座。
+// X6 3.x 插件（Snapline/History/Keyboard/Selection/Clipboard）均从主包 @antv/x6 导入。
+// 已启用：连线(端口+吸附+箭头)/对齐吸附线/撤销重做/快捷键/多选框选/复制粘贴/滚轮缩放/拖拽平移。
 import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { Graph } from '@antv/x6'
+import { Graph, Shape, Snapline, History, Keyboard, Selection, Clipboard } from '@antv/x6'
 import { http } from '../api/http'
 
 const el = ref<HTMLDivElement>()
@@ -12,7 +12,7 @@ const selectedNode = ref<any>(null)
 const saved = ref(false)
 const saving = ref(false)
 
-// ILRM 图元定义（图元 → X6 shape + 默认外观/尺寸）
+// ILRM 图元（X6 节点：含左右端口 magnet 供连线）
 const GFX_TYPES = [
   { kind: 'tank', label: '罐', shape: 'rect', w: 140, h: 200, fill: '#eef3ee' },
   { kind: 'pump', label: '泵', shape: 'circle', w: 50, h: 50, fill: '#b0b0b0' },
@@ -31,22 +31,61 @@ onMounted(() => {
     container: el.value,
     grid: { visible: true, size: 10 },
     panning: { enabled: true, eventTypes: ['leftMouseDown', 'mouseWheel'] },
-    mousewheel: { enabled: true, modifiers: ['ctrl', 'meta'] },
-    connecting: { allowBlank: false, snap: true },
+    mousewheel: { enabled: true, modifiers: ['ctrl', 'meta'], factor: 1.1, minScale: 0.2, maxScale: 4 },
+    connecting: {
+      snap: { radius: 50 },   // 连线吸附（距目标 50px 触发）
+      allowBlank: false,
+      allowMulti: true,
+      allowLoop: false,
+      allowNode: true,
+      allowEdge: false,
+      allowPort: true,
+      highlight: true,
+      createEdge() {           // 连线箭头
+        return new Shape.Edge({
+          attrs: { line: { stroke: '#5c5c5c', strokeWidth: 1.5, targetMarker: { name: 'block', width: 10, height: 6 } } },
+        })
+      },
+    },
     background: { color: '#f8f6f0' },
   })
   graph.value = g
+
+  // X6 交互插件（主包导入，开箱即用，不手动实现底座）
+  g.use(new Snapline({ enabled: true, sharp: true }))            // 对齐吸附线
+  g.use(new History({ enabled: true }))                          // 撤销重做
+  g.use(new Keyboard({ enabled: true }))                         // 快捷键
+  g.use(new Selection({ enabled: true, multiple: true, rubberband: true })) // 多选框选
+  g.use(new Clipboard({ enabled: true }))                        // 复制粘贴
+
+  // 快捷键（Keyboard 插件注入 graph.bindKey）
+  g.bindKey(['delete', 'backspace'], () => { g.removeCells(g.getSelectedCells()); return false })
+  g.bindKey(['ctrl+z', 'meta+z'], () => { g.undo(); return false })
+  g.bindKey(['ctrl+shift+z', 'meta+shift+z'], () => { g.redo(); return false })
+  g.bindKey(['ctrl+c', 'meta+c'], () => { g.copy(g.getSelectedCells()); return false })
+  g.bindKey(['ctrl+v', 'meta+v'], () => { g.paste(); return false })
+  g.bindKey(['ctrl+a', 'meta+a'], () => { g.select(g.getCells()); return false })
+  g.bindKey(['ctrl+0', 'meta+0'], () => { g.zoomToFit({ padding: 20 }); return false })
+  g.bindKey(['ctrl+1', 'meta+1'], () => { g.zoom(0.1); return false })
+  g.bindKey(['ctrl+2', 'meta+2'], () => { g.zoom(-0.1); return false })
 
   // 选中节点 → 属性面板
   g.on('node:click', ({ node }) => { selectedNode.value = node })
   g.on('blank:click', () => { selectedNode.value = null })
 
-  // 注册 ILRM 图元（X6 自定义节点：用基础 shape + 端口/标签）
+  // 注册 ILRM 图元（含左右端口 magnet）
   for (const t of GFX_TYPES) {
     Graph.registerNode('ilrm-' + t.kind, {
       inherit: t.shape,
       width: t.w,
       height: t.h,
+      ports: {
+        groups: {
+          in: { position: 'left', attrs: { circle: { r: 4, magnet: true, fill: '#fff', stroke: '#5c5c5c', strokeWidth: 1.5 } } },
+          out: { position: 'right', attrs: { circle: { r: 4, magnet: true, fill: '#fff', stroke: '#5c5c5c', strokeWidth: 1.5 } } },
+        },
+        items: [{ id: 'in', group: 'in' }, { id: 'out', group: 'out' }],
+      },
       attrs: {
         body: { fill: t.fill, stroke: '#5c5c5c', strokeWidth: 1.5 },
         label: { text: t.label, fontSize: 13, fill: '#333' },
@@ -57,7 +96,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => { graph.value?.dispose() })
 
-// 添加图元到画布（FR-GFX-01 图元库）
+// 添加图元
 function addNode(kind: string) {
   const t = GFX_TYPES.find((x) => x.kind === kind)!
   const g = graph.value
@@ -72,15 +111,7 @@ function addNode(kind: string) {
   selectedNode.value = node
 }
 
-// 删除选中节点（快捷键 Delete 由 X6 内置；此处提供按钮）
-function removeSelected() {
-  const g = graph.value
-  const nodes = g?.getSelectedCells() || []
-  g?.removeCells(nodes)
-  selectedNode.value = null
-}
-
-// 保存到 gfx_screen（graph.toJSON() → screen_json，FR-GFX 编辑/运行同一 JSON）
+// 保存草稿到 gfx_screen（graph.toJSON()）
 async function save() {
   const g = graph.value
   if (!g) return
@@ -91,7 +122,7 @@ async function save() {
   } catch (e) { console.error(e) } finally { saving.value = false }
 }
 
-// 属性面板更新 → 节点（标签/填充色/绑定点）
+// 属性面板更新
 function applyProp(key: string, value: any) {
   const node = selectedNode.value
   if (!node) return
@@ -100,52 +131,42 @@ function applyProp(key: string, value: any) {
   else if (key === 'fill') { node.attr('body/fill', value) }
 }
 
-// 点号搜索（点绑定器，复用 /api/points 本地过滤）
-const pointSearch = ref('')
-const pointOptions = ref<{ id: number; name: string }[]>([])
-async function loadPoints() {
-  try { pointOptions.value = (await http.points()).points.map((p) => ({ id: p.id, name: p.name })) } catch { /* 忽略 */ }
-}
-onMounted(loadPoints)
+onMounted(async () => {
+  try { await http.points() } catch { /* 忽略 */ }
+})
 </script>
 
 <template>
   <div class="panel">
     <div class="toolbar">
-      <h3>组态编辑器（AntV X6）</h3>
+      <h3>组态编辑器</h3>
       <button v-for="t in GFX_TYPES" :key="t.kind" @click="addNode(t.kind)">{{ t.label }}</button>
       <span class="spacer"></span>
-      <button @click="removeSelected">删除</button>
+      <button @click="graph?.zoomToFit({ padding: 20 })">适应</button>
+      <button @click="graph?.zoom(0.1)">放大</button>
+      <button @click="graph?.zoom(-0.1)">缩小</button>
+      <button @click="graph?.undo()">撤销</button>
+      <button @click="graph?.redo()">重做</button>
       <button @click="save" :disabled="saving">{{ saved ? '已保存' : '保存草稿' }}</button>
     </div>
 
     <div class="editor">
       <div ref="el" class="canvas"></div>
-
-      <!-- 属性面板（FR-GFX-04：属性 + 点绑定器） -->
       <div class="props">
         <h4>属性面板</h4>
         <template v-if="selectedNode">
-          <label>图元：<b>{{ (selectedNode.getData()?.kind) || selectedNode.shape }}</b></label>
+          <label>图元：<b>{{ selectedNode.getData()?.kind }}</b></label>
           <label>标签 <input :value="selectedNode.getData()?.label" @input="applyProp('label', ($event.target as HTMLInputElement).value)" /></label>
           <label>填充色 <input :value="selectedNode.attr('body/fill')" @input="applyProp('fill', ($event.target as HTMLInputElement).value)" /></label>
-          <label>绑定点ID
-            <input :value="selectedNode.getData()?.pointId ?? ''" @input="applyProp('pointId', Number(($event.target as HTMLInputElement).value) || null)" placeholder="如 1" type="number" />
-          </label>
-          <div class="pt-suggest" v-if="pointSearch">
-            <div v-for="p in pointOptions.filter(x => String(x.id).includes(pointSearch) || x.name.includes(pointSearch)).slice(0,20)" :key="p.id" @click="applyProp('pointId', p.id); pointSearch=''">
-              {{ p.id }} {{ p.name }}
-            </div>
-          </div>
-          <input v-model="pointSearch" placeholder="搜索点号绑定" class="pt" />
+          <label>绑定点ID <input :value="selectedNode.getData()?.pointId ?? ''" @input="applyProp('pointId', Number(($event.target as HTMLInputElement).value) || null)" type="number" placeholder="如 1" /></label>
         </template>
-        <p v-else class="muted">点击画布图元编辑属性；拖拽/框选/缩放/对齐吸附/快捷键由 X6 提供</p>
+        <p v-else class="muted">点击图元编辑；从节点左右端口拖出连线</p>
       </div>
     </div>
 
     <p class="muted">
-      快捷键（X6 内置）：Ctrl+Z 撤销、Delete 删除、Ctrl+C/V 复制粘贴、Ctrl+A 全选、Ctrl+滚轮缩放、空白拖拽平移、对齐吸附线。
-      编辑态 X6(SVG) 与运行态 GfxView(PixiJS WebGL) 共享 graph.toJSON()。
+      X6 交互（全部 X6 自带）：拖拽 / 多选框选 / 连线(端口+吸附+箭头) / 对齐吸附线 / Ctrl+Z撤销 Ctrl+Shift+Z重做 /
+      Delete删除 / Ctrl+C复制 Ctrl+V粘贴 / Ctrl+A全选 / Ctrl+滚轮缩放 / 空白拖拽平移 / Ctrl+0适应 / Ctrl+1放大 Ctrl+2缩小。
     </p>
   </div>
 </template>
@@ -159,9 +180,5 @@ onMounted(loadPoints)
 .props { border: 1px solid var(--line); border-radius: 4px; padding: 12px; width: 240px; display: flex; flex-direction: column; gap: 6px; }
 .props label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .props input { flex: 1; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; min-width: 0; }
-.pt { width: 100%; }
-.pt-suggest { border: 1px solid var(--line); border-radius: 3px; max-height: 140px; overflow: auto; }
-.pt-suggest div { padding: 3px 6px; cursor: pointer; font-size: 12px; }
-.pt-suggest div:hover { background: #eef3ee; }
 button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
 </style>
