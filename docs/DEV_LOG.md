@@ -2,6 +2,12 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-11 配置域完整 CRUD（画面/点表/报警）
+- **画面域**：`gfx_retire`（作废/恢复）、`gfx_copy`（复制为新草稿）端点 + 前端按钮；实测复制 id=1 → 生成「过程概览_副本」。
+- **点表域**：`point` 表加 status 字段；`meta_point_save`（upsert）、`meta_point_retire` 端点 + 前端编辑面板；实测创建点 5。
+- **报警域**：新增 `alarm_rule` 表；`alarm_rules`/`alarm_rule_save`/`alarm_rule_retire` 端点 + 前端规则编辑面板；实测保存规则 point1 high。
+- **对齐**：FR-CFG-01（各域列表/创建/修改/作废）、FR-CFG-05（复制）、FR-ALARM-02（报警字段）。
+
 ## 2026-12-11 数据字典（FR-CFG 字典域 + FR-ASSET-03）
 - **后端**：`config/meta_schema.sql` 新增 `dict` 表（dict_type/code/name/extra/status，作废非物理删除）；`gateway_main.cpp` 新增 `/api/dict`（GET 列表按 type 过滤）、`/api/dict`（POST upsert）、`/api/dict/{id}/retire`（POST 作废/恢复）。
 - **种子数据**：`scripts/seed_dict.sql` 导入 32 项（单位 UCUM、责任区、报警类型、图元类型、采集模式、死区类型）。
