@@ -29,10 +29,12 @@ def sync(main="http://127.0.0.1:9000", standby="http://127.0.0.1:9010",
     r = exec_query(main, "SELECT max(CAST(ts AS LONG)) FROM samples")
     target_ts = r["dataset"][0][0] or 0
 
-    # 1. 备库游标：max(ts)（µs）；初始 point_id 游标 0（幂等覆盖，安全重放该 ts）
-    r = exec_query(standby, "SELECT max(CAST(ts AS LONG)) FROM samples")
-    cur_ts = (r["dataset"][0][0] or 0)
-    cur_pid = 0
+    # 1. 备库游标：最后一行 (ts, point_id)，避免重放最后一批
+    r = exec_query(standby, "SELECT CAST(ts AS LONG), point_id FROM samples ORDER BY ts DESC, point_id DESC LIMIT 1")
+    if r["dataset"]:
+        cur_ts, cur_pid = r["dataset"][0]
+    else:
+        cur_ts, cur_pid = 0, 0
     total = 0
     print(f"[sync] 备库游标 ts={cur_ts}，目标 ts={target_ts}，开始增量同步", flush=True)
 
