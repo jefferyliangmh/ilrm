@@ -11,6 +11,11 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <realtime.pb.h>
+#include <opentelemetry/exporters/otlp/otlp_http_metric_exporter.h>
+#include <opentelemetry/exporters/otlp/otlp_http_metric_exporter_options.h>
+#include <opentelemetry/metrics/provider.h>
+#include <opentelemetry/sdk/metrics/meter_provider.h>
+#include <opentelemetry/sdk/metrics/export/periodic_exporting_metric_reader.h>
 
 #include <algorithm>
 #include <atomic>
@@ -220,6 +225,39 @@ bool port_open(const char* host, int port) {
 #else
   return false;
 #endif
+}
+
+// OpenTelemetry OTLP 指标导出（FR-OBS-02）：初始化 MeterProvider + OTLP HTTP exporter。
+// collector 不可达时静默失败（不阻塞热路径）；指标经 60s 周期导出。
+void init_otlp() {
+  try {
+    namespace otlp = opentelemetry::exporter::otlp;
+    namespace sdkmetrics = opentelemetry::sdk::metrics;
+    otlp::OtlpHttpMetricExporterOptions opts;
+    opts.url = "http://127.0.0.1:4318/v1/metrics";  // OTLP HTTP collector 地址（部署期配置）
+    auto exporter = std::unique_ptr<sdkmetrics::PushMetricExporter>(
+        new otlp::OtlpHttpMetricExporter(opts));
+    sdkmetrics::PeriodicExportingMetricReaderOptions ropts;
+    ropts.export_interval_millis = std::chrono::milliseconds(60000);
+    ropts.export_timeout_millis = std::chrono::milliseconds(30000);
+    auto reader = std::unique_ptr<sdkmetrics::MetricReader>(
+        new sdkmetrics::PeriodicExportingMetricReader(std::move(exporter), ropts));
+    auto provider = opentelemetry::nostd::shared_ptr<sdkmetrics::MeterProvider>(new sdkmetrics::MeterProvider());
+    provider->AddMetricReader(std::move(reader));
+
+    // 注册指标（FR-OBS-01 指标集）：实时点数（ObservableGauge，周期导出时回调读当前值）
+    auto meter = provider->GetMeter("ilrm.gateway", "1.0.0");
+    auto points_gauge = meter->CreateInt64ObservableGauge("ilrm.points", "实时点数", "1");
+    // ObservableCallbackPtr = void(*)(ObserverResult, void*)；ObserverResult 是 variant<int64,double> 的共享指针
+    points_gauge->AddCallback([](opentelemetry::metrics::ObserverResult result, void*) {
+      using IntObs = opentelemetry::nostd::shared_ptr<opentelemetry::metrics::ObserverResultT<int64_t>>;
+      auto obs = opentelemetry::nostd::get<IntObs>(result);
+      if (obs) obs->Observe(static_cast<int64_t>(g_snapshot.all().size()));
+    }, nullptr);
+    std::fprintf(stderr, "[gw] OTLP 指标导出已初始化（points 点数）\n");
+  } catch (...) {
+    std::fprintf(stderr, "[gw] OTLP 初始化失败（collector 不可达，静默，不影响主链路）\n");
+  }
 }
 
 // 同步式 QuestDB /exec 查询（回调返回解析后的 JSON root）
@@ -1447,6 +1485,9 @@ int main() {
 
   // 连接 PostgreSQL（meta 模块落库）
   std::fprintf(stderr, "[gw] PostgreSQL 连接 %s\n", pg_connect() ? "成功" : "失败（审计仅内存）");
+
+  // 初始化 OpenTelemetry OTLP 指标导出（FR-OBS-02）
+  init_otlp();
 
   // 托管前端静态文件（生产由网关直接服务；未匹配控制器的请求回落静态文件）
   // 注：完整 mTLS（客户端证书验证）经 SSL_CONF_cmd（VerifyMode=Request + ClientCAFile）
