@@ -228,8 +228,12 @@ bool port_open(const char* host, int port) {
 }
 
 // OpenTelemetry OTLP 指标导出（FR-OBS-02）：初始化 MeterProvider + OTLP HTTP exporter。
-// collector 不可达时静默失败（不阻塞热路径）；指标经 60s 周期导出。
+// collector 不可达时直接跳过（否则周期导出的 HTTP 连接会阻塞主链路导致卡死）。
 void init_otlp() {
+  if (!port_open("127.0.0.1", 4318)) {
+    std::fprintf(stderr, "[gw] OTLP collector 不可达（127.0.0.1:4318），跳过 OTLP 导出\n");
+    return;
+  }
   try {
     namespace otlp = opentelemetry::exporter::otlp;
     namespace sdkmetrics = opentelemetry::sdk::metrics;

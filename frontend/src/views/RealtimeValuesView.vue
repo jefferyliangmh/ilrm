@@ -92,7 +92,7 @@ function onScroll() {
 .row.sel { background: #e8f0e8; }
 .row { cursor: pointer; }
 /* 主显示区随页面扩展：panel 占满可用高度，表格 flex 吸附页面最低端 */
-.panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tbl { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); font-size: 13px; }
 .thead, .row { display: grid; grid-template-columns: 70px 90px 1fr 90px 100px; align-items: center; }
 .thead { position: sticky; top: 0; background: #efe9df; font-weight: 600; z-index: 1; padding: 4px 8px; }
