@@ -16,15 +16,14 @@ onMounted(() => {
   const g = new Graph({
     container: el.value,
     grid: { visible: true, size: 10 },
-    panning: { enabled: true, eventTypes: ['leftMouseDown', 'mouseWheel'] },
+    panning: { enabled: true },
     mousewheel: { enabled: true, modifiers: ['ctrl', 'meta'] },
-    // 只读运行态：禁止一切编辑交互（连线/拖拽/框选/键盘），仅保留缩放平移
-    interacting: { nodeMovable: false, edgeMovable: false, edgeLabelMovable: false, arrowheadMovable: false, vertexMovable: false, magnetConnectable: false, stopDelegateOnDragging: false },
+    // 只读运行态：禁止编辑交互（FR-UX-13 操作员站）
+    interacting: { nodeMovable: false, magnetConnectable: false },
     background: { color: '#f8f6f0' },
   })
   graph.value = g
 
-  // 加载已发布画面（X6 cells JSON）
   loadScreen(g)
   const t = setInterval(() => tick(g), 500)
   onBeforeUnmount(() => clearInterval(t))
@@ -35,7 +34,7 @@ async function loadScreen(g: Graph) {
     const data = await http.gfxPublished()
     const cells = data.cells || []
     if (cells.length) {
-      // fromJSON 容错：损坏/旧格式 cells 不导致页面卡死，回退到空画面提示
+      // fromJSON 容错：损坏/旧格式 cells 回退空画面提示，不卡死
       try { g.fromJSON({ cells } as any) }
       catch (e) { console.error('[gfx] fromJSON 失败', e); g.addNode({ shape: 'rect', x: 180, y: 240, width: 400, height: 40, label: '画面数据格式错误', attrs: { body: { fill: '#f0f0f0', stroke: '#ccc' }, label: { fill: '#999' } } }) }
     } else {
@@ -47,7 +46,7 @@ async function loadScreen(g: Graph) {
 }
 
 // 动态绑定：pointId 驱动数值标签/指示灯与泵颜色（FR-GFX-02）
-// 注意：不用 node.resize 更新棒图（会触发 X6 事件循环导致卡死），改为颜色深浅表达
+// 注意：不用 node.resize 更新棒图（会触发 X6 事件循环），改为颜色深浅表达
 function tick(g: Graph) {
   for (const node of g.getNodes()) {
     const d = node.getData() as { kind?: string; pointId?: number } | undefined
@@ -59,8 +58,7 @@ function tick(g: Graph) {
     } else if (kind === 'bar') {
       node.attr('body/fill', v == null ? '#cccccc' : '#2f6fb3')
     } else if (kind === 'lamp' || kind === 'pump' || kind === 'valve') {
-      const on = (v ?? 0) >= 1
-      node.attr('body/fill', on ? '#1a7f37' : '#b0b0b0')
+      node.attr('body/fill', (v ?? 0) >= 1 ? '#1a7f37' : '#b0b0b0')
     }
   }
 }
@@ -79,7 +77,8 @@ onBeforeUnmount(() => { graph.value?.dispose() })
 </template>
 
 <style scoped>
+.panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .toolbar h3 { margin-right: 4px; }
-.canvas { width: 100%; height: 560px; border: 1px solid var(--line); }
+.canvas { flex: 1; min-height: 0; width: 100%; min-width: 0; border: 1px solid var(--line); }
 </style>
