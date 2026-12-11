@@ -6,6 +6,7 @@ export const router = createRouter({
     { path: '/', name: 'overview', component: () => import('./views/OverviewView.vue'), meta: { title: '概览' } },
     { path: '/realtime', name: 'realtime', component: () => import('./views/RealtimeValuesView.vue'), meta: { title: '实时值' } },
     { path: '/trend', name: 'trend', component: () => import('./views/TrendView.vue'), meta: { title: '趋势' } },
+    { path: '/gfx', name: 'gfx', component: () => import('./views/GfxView.vue'), meta: { title: '组态' } },
     { path: '/alarms', name: 'alarms', component: () => import('./views/AlarmsView.vue'), meta: { title: '报警' } },
     { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计' } },
     { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },
