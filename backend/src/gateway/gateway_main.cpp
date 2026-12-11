@@ -81,8 +81,8 @@ ilrm::audit::AuditLog g_audit;
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
-  // sslmode=require（SR-01：PostgreSQL 加密）
-  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
+  // sslmode=require（SR-01：PostgreSQL 加密）；connect_timeout/statement_timeout 防网络抖动阻塞 Drogon 线程
+  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require connect_timeout=10 options='-c statement_timeout=5000'");
   if (!g_pg || PQstatus(g_pg) != CONNECTION_OK) return false;
   std::fprintf(stderr, "[gw] PostgreSQL SSL: %s\n", PQsslInUse(g_pg) ? "已加密" : "未加密");
   return true;
