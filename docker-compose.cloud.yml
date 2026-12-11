@@ -67,7 +67,7 @@ services:
       EMQX_NODE_NAME: emqx@ilrm-emqx.local
       EMQX_NODE_COOKIE: ilrm_cluster_cookie
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static
-      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local, emqx@ilrm-emqx3.local]'
     ports:
       - "1883:1883"   # MQTT（生产走 8883 TLS）
       - "8883:8883"   # MQTT over TLS
@@ -89,7 +89,7 @@ services:
       EMQX_NODE_NAME: emqx@ilrm-emqx2.local
       EMQX_NODE_COOKIE: ilrm_cluster_cookie
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static
-      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local, emqx@ilrm-emqx3.local]'
     ports:
       - "1884:1883"
       - "8884:8883"
@@ -100,6 +100,29 @@ services:
           - ilrm-emqx2.local
     volumes:
       - emqx2_data:/opt/emqx/data
+      - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
+      - ./config/certs:/opt/emqx/etc/ilrm-certs:ro
+
+  # 第三节点（FR-HA-02：MQTT 代理至少三节点，单节点失效自动重连存活节点）
+  emqx3:
+    image: emqx/emqx:5.8
+    container_name: ilrm-emqx3
+    hostname: ilrm-emqx3.local
+    environment:
+      EMQX_NODE_NAME: emqx@ilrm-emqx3.local
+      EMQX_NODE_COOKIE: ilrm_cluster_cookie
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local, emqx@ilrm-emqx3.local]'
+    ports:
+      - "1885:1883"
+      - "8885:8883"
+      - "18085:18083"
+    networks:
+      default:
+        aliases:
+          - ilrm-emqx3.local
+    volumes:
+      - emqx3_data:/opt/emqx/data
       - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
       - ./config/certs:/opt/emqx/etc/ilrm-certs:ro
 
@@ -120,3 +143,4 @@ volumes:
   pg_standby_data:
   emqx_data:
   emqx2_data:
+  emqx3_data:
