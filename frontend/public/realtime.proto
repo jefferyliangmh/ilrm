@@ -1,0 +1,67 @@
+syntax = "proto3";
+package ilrm.rt;
+
+// 浏览器实时帧与快照/增量载荷（概要设计 §13.2）。
+// 跨主机与对浏览器载荷使用 Protobuf；服务间管理面 RPC 用 gRPC。
+// 模式演化：字段只追加、不改号、不复用已废弃号。
+
+enum Quality {
+  Q_BAD = 0;
+  Q_UNCERTAIN = 1;
+  Q_GOOD = 2;
+}
+
+message Sample {
+  uint64 point_id      = 1;   // 64 位稳定点 ID
+  uint64 ingress_ts_ns = 2;   // 入口时间（UTC 纳秒，非空）
+  uint64 source_ts_ns  = 3;   // 源时间（0 = 缺失）
+  Quality quality      = 4;
+  uint32 status_code   = 5;   // 原始 OPC UA StatusCode（无则 0）
+  uint64 sequence      = 6;   // 每点单调序列号（去重键）
+  oneof value {
+    bool   bool_value   = 7;
+    int64  int_value    = 8;
+    double double_value = 9;
+    int32  enum_value   = 10;
+  }
+}
+
+message Snapshot {
+  repeated Sample samples = 1;
+  uint64 snap_version     = 2;  // 快照版本，配合增量对齐（FR-RT-01 无“未定义空白”）
+}
+
+message Delta {
+  repeated Sample samples = 1;
+}
+
+message Error {
+  string reason = 1;
+}
+
+// WebSocket 二进制帧外层（子协议：二进制 Protobuf）
+message Frame {
+  enum Kind {
+    SNAPSHOT  = 0;
+    DELTA     = 1;
+    HEARTBEAT = 2;
+    SUBACK    = 3;
+    ERROR     = 4;
+  }
+  Kind   kind         = 1;
+  uint64 ts_ns        = 2;   // 帧生成时间（UTC 纳秒）
+  bytes  payload      = 3;   // Snapshot / Delta / Error 序列化
+  string error_reason = 4;   // 仅 ERROR 使用
+}
+
+// 订阅请求（客户端 → 网关，经 WebSocket 首帧）
+message SubscribeRequest {
+  repeated uint64 point_ids = 1;
+  uint32 max_points         = 2;   // 客户端期望上限（服务端按配置裁决）
+}
+
+message SubscribeAck {
+  bool   ok          = 1;
+  uint32 accepted    = 2;
+  string reject_reason = 3;   // 超限/未授权原因（FR-RT-05）
+}

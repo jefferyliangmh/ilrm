@@ -33,8 +33,8 @@ class IlpWriter:
 def fmt_double(v):
     return repr(float(v))  # 最短往返表示，与 ilp.hpp %.17g 精度一致
 
-def sync(main="http://127.0.0.1:9000", standby="http://127.0.0.1:9010",
-         sb_host="127.0.0.1", sb_port=9011, batch=100000):
+def sync(main="http://47.100.177.44:9000", standby="http://47.100.177.44:9010",
+         sb_host="47.100.177.44", sb_port=9011, batch=100000):
     # 0. 目标 ts = 主库当前 max ts 快照（只同步 ≤ 该 ts 的历史，避免与 hist-writer 实时双写重叠）
     r = exec_query(main, "SELECT max(CAST(ts AS LONG)) FROM samples")
     target_ts = r["dataset"][0][0] or 0

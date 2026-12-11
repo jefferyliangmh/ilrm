@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
 
   // MQTT（TLS，SR-01）
   MQTTClient client;
-  if (MQTTClient_create(&client, "ssl://127.0.0.1:8883", kEdgeId,
+  if (MQTTClient_create(&client, "ssl://47.100.177.44:8883", kEdgeId,
                         MQTTCLIENT_PERSISTENCE_NONE, nullptr) != MQTTCLIENT_SUCCESS) {
     std::fprintf(stderr, "[modbus-rtu] MQTT create 失败\n"); return 1;
   }

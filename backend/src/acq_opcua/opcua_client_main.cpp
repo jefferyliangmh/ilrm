@@ -97,7 +97,7 @@ int main() {
 
   // ---- 2. 连接 EMQX（MQTT 5，Sparkplug 边缘节点）----
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", kEdgeId,
+  int rc = MQTTClient_create(&client, "ssl://47.100.177.44:8883", kEdgeId,
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[acq-opcua] MQTT create 失败 rc=%d\n", rc); UA_Client_delete(ua); return 2; }
   const std::string death_topic = topic("NDEATH");

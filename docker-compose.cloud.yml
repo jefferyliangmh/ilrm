@@ -1,0 +1,120 @@
+# ILRM 云端中间件编排（部署于 47.100.177.44，AlmaLinux 9.8）。
+# 云端只跑服务端中间件（QuestDB/PG/EMQX/Keycloak）；nginx(mTLS 反代本机网关)与 C++ 采集/报警/网关进程留本机。
+# 本机 C++ 进程经公网 IP 访问：EMQX 8883、QuestDB 9000/9009/9010/9011、PG 5432/5433、Keycloak 8180。
+services:
+  questdb:
+    image: questdb/questdb:10.2.0
+    container_name: ilrm-questdb
+    ports:
+      - "9000:9000"   # REST / SQL
+      - "9009:9009"   # InfluxDB Line Protocol (ILP) TCP —— hist-writer 写入端口
+      - "8812:8812"   # PostgreSQL wire protocol
+    volumes:
+      - questdb_data:/root/.questdb
+    environment:
+      QDB_LINE_DEFAULT_PARTITION_BY: DAY
+
+  # QuestDB 备库（自研双写同步：hist-writer 同时写主备，开源版无内置复制的替代方案）
+  questdb-standby:
+    image: questdb/questdb:10.2.0
+    container_name: ilrm-questdb-standby
+    ports:
+      - "9010:9000"   # REST / SQL（备库）
+      - "9011:9009"   # ILP（备库写入端口）
+    volumes:
+      - questdb_standby_data:/root/.questdb
+    environment:
+      QDB_LINE_DEFAULT_PARTITION_BY: DAY
+
+  postgres:
+    image: postgres:16
+    container_name: ilrm-postgres
+    environment:
+      POSTGRES_USER: ilrm
+      POSTGRES_PASSWORD: ilrm_dev_password
+      POSTGRES_DB: ilrm
+    command: ["postgres", "-c", "ssl=on", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "wal_keep_size=64"]
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  # 流复制从库（DB 主备）：pg_basebackup 拉取基线 + 持续恢复（只读）
+  postgres-standby:
+    image: postgres:16
+    container_name: ilrm-postgres-standby
+    environment:
+      POSTGRES_USER: ilrm
+      POSTGRES_PASSWORD: ilrm_dev_password
+      POSTGRES_DB: ilrm
+      PGPASSWORD: replica_password
+    entrypoint: ["bash", "/entrypoint/standby-entrypoint.sh"]
+    ports:
+      - "5433:5432"
+    depends_on:
+      - postgres
+    volumes:
+      - pg_standby_data:/var/lib/postgresql/data
+      - ./config/postgres/standby-entrypoint.sh:/entrypoint/standby-entrypoint.sh:ro
+
+  emqx:
+    image: emqx/emqx:5.8
+    container_name: ilrm-emqx
+    hostname: ilrm-emqx.local
+    environment:
+      EMQX_NODE_NAME: emqx@ilrm-emqx.local
+      EMQX_NODE_COOKIE: ilrm_cluster_cookie
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
+    ports:
+      - "1883:1883"   # MQTT（生产走 8883 TLS）
+      - "8883:8883"   # MQTT over TLS
+      - "18083:18083" # Dashboard
+    networks:
+      default:
+        aliases:
+          - ilrm-emqx.local
+    volumes:
+      - emqx_data:/opt/emqx/data
+      - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
+      - ./config/certs:/opt/emqx/etc/ilrm-certs:ro
+
+  emqx2:
+    image: emqx/emqx:5.8
+    container_name: ilrm-emqx2
+    hostname: ilrm-emqx2.local
+    environment:
+      EMQX_NODE_NAME: emqx@ilrm-emqx2.local
+      EMQX_NODE_COOKIE: ilrm_cluster_cookie
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
+    ports:
+      - "1884:1883"
+      - "8884:8883"
+      - "18084:18083"
+    networks:
+      default:
+        aliases:
+          - ilrm-emqx2.local
+    volumes:
+      - emqx2_data:/opt/emqx/data
+      - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
+      - ./config/certs:/opt/emqx/etc/ilrm-certs:ro
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: ilrm-keycloak
+    command: start-dev
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    ports:
+      - "8180:8080"
+
+volumes:
+  questdb_data:
+  questdb_standby_data:
+  pg_data:
+  pg_standby_data:
+  emqx_data:
+  emqx2_data:

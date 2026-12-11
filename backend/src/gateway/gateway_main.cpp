@@ -10,6 +10,7 @@
 #include <libpq-fe.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
+#include <realtime.pb.h>
 
 #include <algorithm>
 #include <atomic>
@@ -76,7 +77,7 @@ PGconn* g_pg = nullptr;
 
 bool pg_connect() {
   // sslmode=require（SR-01：PostgreSQL 加密）
-  g_pg = PQconnectdb("host=127.0.0.1 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
+  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
   if (!g_pg || PQstatus(g_pg) != CONNECTION_OK) return false;
   std::fprintf(stderr, "[gw] PostgreSQL SSL: %s\n", PQsslInUse(g_pg) ? "已加密" : "未加密");
   return true;
@@ -221,7 +222,7 @@ bool port_open(const char* host, int port) {
 
 // 同步式 QuestDB /exec 查询（回调返回解析后的 JSON root）
 void questdb_query(const std::string& sql, std::function<void(bool, const Json::Value&)> cb) {
-  auto client = HttpClient::newHttpClient("http://127.0.0.1:9000");
+  auto client = HttpClient::newHttpClient("http://47.100.177.44:9000");
   auto qreq = HttpRequest::newHttpRequest();
   qreq->setMethod(Get);
   qreq->setPath("/exec");
@@ -242,26 +243,46 @@ std::mutex g_ws_mu;
 std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
 
 // ---- JSON 序列化（与前端 types.ts 对齐：camelCase）----
-std::string sample_json(const Sample& s) {
-  char buf[256];
-  const char* q = quality_name(static_cast<Quality>(s.quality));
-  std::snprintf(buf, sizeof buf,
-    "{\"pointId\":%llu,\"ingressTsNs\":%llu,\"sourceTsNs\":%llu,\"quality\":\"%s\","
-    "\"statusCode\":%u,\"sequence\":%llu,\"value\":",
-    static_cast<unsigned long long>(s.point_id),
-    static_cast<unsigned long long>(s.ingress_ts_ns),
-    static_cast<unsigned long long>(s.source_ts_ns),
-    q, s.status_code,
-    static_cast<unsigned long long>(s.sequence));
-  std::string out = buf;
-  switch (static_cast<ValueType>(s.value_type)) {
-    case ValueType::Bool: out += (s.value_bool ? "true" : "false"); break;
-    case ValueType::Int64: out += std::to_string(s.value_int); break;
-    case ValueType::Double: { char d[40]; std::snprintf(d, sizeof d, "%.6f", s.value_double); out += d; break; }
-    case ValueType::Enum: out += std::to_string(s.value_enum); break;
+// ---- Protobuf 二进制帧（FR-RT-02）：Sample → ilrm::rt::Sample，快照/增量 → Frame 序列化 ----
+// 用途：替代 JSON 文本帧，10k 点规模下解码开销更小；浏览器侧用 protobufjs 解码。
+ilrm::rt::Sample to_pb_sample(const Sample& s) {
+  ilrm::rt::Sample pb;
+  pb.set_point_id(s.point_id);
+  pb.set_ingress_ts_ns(s.ingress_ts_ns);
+  if (s.source_ts_ns) pb.set_source_ts_ns(s.source_ts_ns);
+  // 质量映射（显式，避免枚举序号耦合）：ilrm::Quality → ilrm::rt::Quality
+  switch (static_cast<Quality>(s.quality)) {
+    case Quality::Good:      pb.set_quality(ilrm::rt::Q_GOOD);      break;
+    case Quality::Uncertain: pb.set_quality(ilrm::rt::Q_UNCERTAIN); break;
+    default:                 pb.set_quality(ilrm::rt::Q_BAD);       break;
   }
-  out += "}";
-  return out;
+  pb.set_status_code(s.status_code);
+  pb.set_sequence(s.sequence);
+  switch (static_cast<ValueType>(s.value_type)) {
+    case ValueType::Bool:   pb.set_bool_value(s.value_bool != 0); break;
+    case ValueType::Int64:  pb.set_int_value(s.value_int);       break;
+    case ValueType::Double: pb.set_double_value(s.value_double); break;
+    case ValueType::Enum:   pb.set_enum_value(s.value_enum);     break;
+  }
+  return pb;
+}
+
+// 构建二进制帧：Frame.kind + payload = Snapshot / Delta 序列化
+ilrm::rt::Frame make_frame(ilrm::rt::Frame_Kind kind, const std::vector<Sample>& samples) {
+  ilrm::rt::Frame frame;
+  frame.set_kind(kind);
+  frame.set_ts_ns(now_ns());
+  if (kind == ilrm::rt::Frame::SNAPSHOT) {
+    ilrm::rt::Snapshot snap;
+    for (const auto& s : samples) *snap.add_samples() = to_pb_sample(s);
+    snap.set_snap_version(1);  // FR-RT-01 快照版本，配合增量对齐
+    frame.set_payload(snap.SerializeAsString());
+  } else {
+    ilrm::rt::Delta delta;
+    for (const auto& s : samples) *delta.add_samples() = to_pb_sample(s);
+    frame.set_payload(delta.SerializeAsString());
+  }
+  return frame;
 }
 
 uint64_t now_ns() {
@@ -280,7 +301,7 @@ std::atomic<bool> g_stop{false};
 
 void mqtt_thread_fn() {
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-gateway",
+  int rc = MQTTClient_create(&client, "ssl://47.100.177.44:8883", "ilrm-gateway",
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT create 失败 rc=%d\n", rc); return; }
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
@@ -308,8 +329,7 @@ void mqtt_thread_fn() {
     Payload p;
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
       const uint64_t ingress = now_ns();
-      std::string delta = "{\"kind\":\"DELTA\",\"samples\":[";
-      bool first = true;
+      std::vector<Sample> batch;   // 本批样本（构建 Delta 二进制帧）
       for (const auto& m : p.metrics) {
         const uint64_t pid = point_id_of(m.name);
         if (pid == 0) continue;
@@ -327,15 +347,13 @@ void mqtt_thread_fn() {
           default: continue;
         }
         g_snapshot.put(s);
-        if (!first) delta += ",";
-        first = false;
-        delta += sample_json(s);
+        batch.push_back(std::move(s));
       }
-      delta += "]}";
-      // 广播增量
+      // 广播增量（FR-RT-02 二进制 Protobuf 帧：Frame{DELTA, payload=Delta 序列化}）
+      const std::string bin = make_frame(ilrm::rt::Frame::DELTA, batch).SerializeAsString();
       std::lock_guard<std::mutex> lk(g_ws_mu);
       for (const auto& ws : g_ws_clients) {
-        if (ws) ws->send(delta);
+        if (ws) ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
       }
     }
     MQTTClient_freeMessage(&msg);
@@ -655,7 +673,7 @@ public:
     for (size_t i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++) {
       if (i) body += ",";
       body += "{\"name\":\"" + std::string(svcs[i].name) + "\",\"up\":" +
-              (port_open("127.0.0.1", svcs[i].port) ? "true" : "false") + "}";
+              (port_open("47.100.177.44", svcs[i].port) ? "true" : "false") + "}";
     }
     body += "]}";
     auto r = HttpResponse::newHttpResponse();
@@ -712,7 +730,7 @@ public:
                             "WHERE point_id IN (" + in_list + ") AND ts >= " + std::to_string(from_us) +
                             " AND ts <= " + std::to_string(to_us) + " ORDER BY ts";
 
-    auto client = HttpClient::newHttpClient("http://127.0.0.1:9000");
+    auto client = HttpClient::newHttpClient("http://47.100.177.44:9000");
     auto qreq = HttpRequest::newHttpRequest();
     qreq->setMethod(Get);
     qreq->setPath("/exec");
@@ -771,16 +789,9 @@ public:
       std::lock_guard<std::mutex> lk(g_ws_mu);
       g_ws_clients.insert(ws);
     }
-    // 先发快照
-    std::string snap = "{\"kind\":\"SNAPSHOT\",\"samples\":[";
-    bool first = true;
-    for (const auto& s : g_snapshot.all()) {
-      if (!first) snap += ",";
-      first = false;
-      snap += sample_json(s);
-    }
-    snap += "]}";
-    ws->send(snap);
+    // 先发快照（FR-RT-02 二进制 Protobuf 帧：Frame{SNAPSHOT, payload=Snapshot 序列化}）
+    const std::string bin = make_frame(ilrm::rt::Frame::SNAPSHOT, g_snapshot.all()).SerializeAsString();
+    ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
   }
 
   void handleNewMessage(const WebSocketConnectionPtr&, std::string&&, const WebSocketMessageType&) override {

@@ -1,4 +1,4 @@
-﻿# ILRM 浸泡测试脚本（阶段5）：启动全链路 + 周期健康/资源/数据完整性检查 + CSV 记录。
+# ILRM 浸泡测试脚本（阶段5）：启动全链路 + 周期健康/资源/数据完整性检查 + CSV 记录。
 # 用法：.\scripts\soak_test.ps1 [-IntervalSec 300] [-DurationMin 0]
 #   IntervalSec  检查间隔（秒），默认 300
 #   DurationMin  总时长（分钟），0=无限运行（Ctrl-C 停止）
@@ -33,7 +33,7 @@ while ($true) {
   $health = (curl.exe -sS --max-time 5 "http://127.0.0.1:8080/api/health") 2>$null
   $points = (curl.exe -sS --max-time 5 "http://127.0.0.1:8080/api/points") 2>$null
   $pc = if ($points -match '"count":(\d+)') { [int]$Matches[1] } else { 0 }
-  $q = (curl.exe -sS --max-time 8 --get --data-urlencode "query=SELECT count() c, max(CAST(ts AS LONG)) m FROM samples" "http://127.0.0.1:9000/exec") 2>$null
+  $q = (curl.exe -sS --max-time 8 --get --data-urlencode "query=SELECT count() c, max(CAST(ts AS LONG)) m FROM samples" "http://47.100.177.44:9000/exec") 2>$null
   $qc = if ($q -match '"dataset":\[\[(\d+),(\d+)') { [long]$Matches[1] } else { 0 }
   $qt = if ($q -match '"dataset":\[\[(\d+),(\d+)') { [long]$Matches[2] } else { 0 }
 

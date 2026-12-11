@@ -50,7 +50,7 @@ int main() {
   std::signal(SIGTERM, on_signal);
 #endif
 
-  const std::string address = "ssl://127.0.0.1:8883"; // MQTT over TLS（SR-01）
+  const std::string address = "ssl://47.100.177.44:8883"; // MQTT over TLS（SR-01）
   const std::string client_id = kEdgeId;
 
   // 模拟器：300 点（每第 5 个数字量，其余模拟量），墙钟时间基准

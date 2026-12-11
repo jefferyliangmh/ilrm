@@ -1,10 +1,10 @@
-﻿# 数据保留策略降采样任务（阶段4）：按保留策略把原始样本聚合到 samples_1m（1min）/ samples_1h（1h）/ samples_1d（1d）。
+# 数据保留策略降采样任务（阶段4）：按保留策略把原始样本聚合到 samples_1m（1min）/ samples_1h（1h）/ samples_1d（1d）。
 # 用法：.\scripts\downsample.ps1 [-RawDays 7 -MinuteDays 30 -HourDays 365]
 # 生产由调度器（cron/Task Scheduler）周期执行；策略参数对应 ilrm::hist::RetentionPolicy。
 param([int]$RawDays = 7, [int]$MinuteDays = 30, [int]$HourDays = 365)
 
 function Exec-Q($sql) {
-  curl.exe -sS --max-time 60 --get --data-urlencode "query=$sql" "http://127.0.0.1:9000/exec" 2>$null
+  curl.exe -sS --max-time 60 --get --data-urlencode "query=$sql" "http://47.100.177.44:9000/exec" 2>$null
 }
 
 # 1. 建降采样表（幂等）

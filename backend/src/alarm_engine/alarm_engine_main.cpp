@@ -67,7 +67,7 @@ struct DiscreteRuntime {
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
-  g_pg = PQconnectdb("host=127.0.0.1 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
+  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
   return g_pg && PQstatus(g_pg) == CONNECTION_OK;
 }
 
@@ -144,7 +144,7 @@ int main() {
 
   // 3. MQTT 订阅
   MQTTClient client;
-  if (MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-alarm-engine",
+  if (MQTTClient_create(&client, "ssl://47.100.177.44:8883", "ilrm-alarm-engine",
                         MQTTCLIENT_PERSISTENCE_NONE, nullptr) != MQTTCLIENT_SUCCESS) return 2;
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
   conn.cleansession = 1;

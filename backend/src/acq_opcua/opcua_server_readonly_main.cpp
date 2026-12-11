@@ -42,7 +42,7 @@ std::unordered_map<uint32_t, SnapVal> g_snap;
 // MQTT 订阅线程：接收 Sparkplug NDATA → 更新快照
 void mqtt_thread_fn() {
   MQTTClient client;
-  if (MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-opcua-srv",
+  if (MQTTClient_create(&client, "ssl://47.100.177.44:8883", "ilrm-opcua-srv",
                         MQTTCLIENT_PERSISTENCE_NONE, nullptr) != MQTTCLIENT_SUCCESS) return;
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
   conn.cleansession = 1;

@@ -44,7 +44,7 @@ int main() {
 
   // 1) QuestDB ILP 写入器（主库 9009）
   IlpWriter::Config wcfg;
-  wcfg.host = "127.0.0.1";
+  wcfg.host = "47.100.177.44";
   wcfg.port = 9009;
   IlpWriter writer(wcfg);
   if (!writer.connect()) {
@@ -54,7 +54,7 @@ int main() {
 
   // 1b) QuestDB 备库双写（自研同步：同一 MQTT 流同时写主备，替代开源版缺失的内置复制）
   IlpWriter::Config scfg;
-  scfg.host = "127.0.0.1";
+  scfg.host = "47.100.177.44";
   scfg.port = 9011;
   IlpWriter writer_standby(scfg);
   if (!writer_standby.connect()) {
@@ -63,7 +63,7 @@ int main() {
 
   // 2) MQTT 订阅（同步客户端 MQTT 3.1.1，EMQX 跨版本路由）
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-hist-writer",
+  int rc = MQTTClient_create(&client, "ssl://47.100.177.44:8883", "ilrm-hist-writer",
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT create 失败 rc=%d\n", rc); return 3; }
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;

@@ -78,7 +78,8 @@ X509* make_cert(EVP_PKEY* key, const char* cn, int days, X509* issuer, EVP_PKEY*
     add_ext(cert, issuer, NID_basic_constraints, "CA:FALSE");
     add_ext(cert, issuer, NID_ext_key_usage, "serverAuth");
     // OPC UA 需要 ApplicationUri（URI 类型 SAN）+ 主机名/IP
-    add_ext(cert, issuer, NID_subject_alt_name, "URI:urn:ilrm:opcua-server,DNS:localhost,IP:127.0.0.1");
+    // 云端部署：SAN 增加公网 IP 47.100.177.44，本机 C++ 进程连云端 TLS 时证书校验通过
+    add_ext(cert, issuer, NID_subject_alt_name, "URI:urn:ilrm:opcua-server,DNS:localhost,IP:127.0.0.1,IP:47.100.177.44");
   } else {
     add_ext(cert, issuer, NID_basic_constraints, "CA:FALSE");
     add_ext(cert, issuer, NID_ext_key_usage, "clientAuth");
