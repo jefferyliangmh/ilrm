@@ -2,6 +2,13 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-11 网关卡死根治 + 运维台补全
+- **卡死根治**：二分定位根因为 WS 增量广播用 `queueInLoop` 同步 `send` 阻塞 event loop 致死锁 → 改为**独立发送线程 + 有界队列（bcast_thread_fn，满 1000 丢帧）**。实测：30 分钟连续探测 60 次无卡死，WS 客户端收 1781 帧。附加修复：PG connect/statement_timeout、OTLP collector 不可达跳过、删除无 /api 前缀路由（/gfx 等页面白屏根因）、GfxView fromJSON 容错。
+- **FR-OPS-10**：/api/ops 加 diskFreeGB（D 盘剩余，容量预测输入）。
+- **FR-OPS-09**：/api/ops 加 sessions 数组（peer+连接时刻）+ 运维台在线会话面板；实测连接后 sessions 返回 `127.0.0.1:21058`。
+- **FR-OPS-05**：scripts/cert_renew.ps1（备份→生成→更新→验证四步）。
+- **FR-OPS-07**：运维台升级回滚面板（版本 + publish/rollback 说明）。
+
 ## 2026-12-11 FR-OBS-02 OTLP 实际集成
 - 安装 `opentelemetry-cpp[otlp-http]@1.30.0`（vcpkg，15 分钟）。
 - gateway 集成：MeterProvider + OTLP HTTP metric exporter（60s 周期）+ `ilrm.points` ObservableGauge 点数指标。
