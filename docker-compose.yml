@@ -20,11 +20,29 @@ services:
       POSTGRES_USER: ilrm
       POSTGRES_PASSWORD: ilrm_dev_password
       POSTGRES_DB: ilrm
-    command: ["postgres", "-c", "ssl=on"]
+    command: ["postgres", "-c", "ssl=on", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "wal_keep_size=64"]
     ports:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
+
+  # 流复制从库（DB 主备）：pg_basebackup 拉取基线 + 持续恢复（只读）
+  postgres-standby:
+    image: postgres:16
+    container_name: ilrm-postgres-standby
+    environment:
+      POSTGRES_USER: ilrm
+      POSTGRES_PASSWORD: ilrm_dev_password
+      POSTGRES_DB: ilrm
+      PGPASSWORD: replica_password
+    entrypoint: ["bash", "/entrypoint/standby-entrypoint.sh"]
+    ports:
+      - "5433:5432"
+    depends_on:
+      - postgres
+    volumes:
+      - pg_standby_data:/var/lib/postgresql/data
+      - ./config/postgres/standby-entrypoint.sh:/entrypoint/standby-entrypoint.sh:ro
 
   emqx:
     image: emqx/emqx:5.8
@@ -93,5 +111,6 @@ services:
 volumes:
   questdb_data:
   pg_data:
+  pg_standby_data:
   emqx_data:
   emqx2_data:
