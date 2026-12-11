@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 趋势图（uPlot）：多 Y 轴 + 模拟量(连续线)/数字量(阶梯)同屏 + 动态时间轴（跟随/拖拽平移/滚轮缩放）。
 // 高频数据用普通数组缓冲（uPlot AlignedData 元组形式支持 number[] + null 断点），绘制用 rAF 合并。
-import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import type { SeriesDef, HistoryRow } from '../types'
@@ -109,6 +109,16 @@ onBeforeUnmount(() => {
   plot?.destroy()
   plot = null
 })
+
+// 系列（笔）增删时重建图表（FR-TREND-06 笔增删/显隐）：destroy 旧图 → 重建 → 数据从空重新追加
+watch(() => props.series, () => {
+  plot?.destroy()
+  plot = null
+  xs = []
+  ys = []
+  rebuildAxisMap()
+  if (el.value) plot = new uPlot(buildOpts(), emptyData(), el.value)
+}, { deep: true })
 
 function onWheel(e: WheelEvent) {
   if (!plot) return
