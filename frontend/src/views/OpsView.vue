@@ -108,7 +108,7 @@ onMounted(() => { refresh(); loadLogs() })
     <div class="panel log-panel">
       <h4>升级回滚</h4>
       <p class="muted">
-        当前版本：<b>{{ ops.version }}</b>。
+        当前版本：<b>{{ ops?.version || '—' }}</b>。
         升级：运行 publish.ps1 生成签名发布包 → 网关加载新版本（/config/version）。
         回滚：运行 scripts/rollback.ps1 从备份目录恢复旧发布包并重启网关。
       </p>
