@@ -794,8 +794,28 @@ public:
     ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
   }
 
-  void handleNewMessage(const WebSocketConnectionPtr&, std::string&&, const WebSocketMessageType&) override {
-    // 订阅请求（首帧）忽略；生产按 FR-RT-05 做订阅集与上限裁决
+  void handleNewMessage(const WebSocketConnectionPtr& ws, std::string&& msg, const WebSocketMessageType& type) override {
+    // FR-RT-05 订阅点上限裁决：解析客户端 SubscribeRequest（二进制 Protobuf），
+    // 超限返回 SubscribeAck{ok=false, reject_reason}，否则接受并回 SUBACK 帧。
+    if (type != WebSocketMessageType::Binary) return;
+    ilrm::rt::SubscribeRequest req;
+    if (!req.ParseFromString(msg)) return;   // 非订阅请求（如后续扩展）忽略
+    constexpr uint32_t kMaxPoints = 10000;   // 订阅上限（对齐前端 MAX_POINTS，FR-RT-05）
+    ilrm::rt::SubscribeAck ack;
+    if (req.point_ids_size() > static_cast<int>(kMaxPoints)) {
+      ack.set_ok(false);
+      ack.set_accepted(0);
+      ack.set_reject_reason("订阅点数超上限 " + std::to_string(kMaxPoints));
+    } else {
+      ack.set_ok(true);
+      ack.set_accepted(static_cast<uint32_t>(req.point_ids_size()));
+    }
+    ilrm::rt::Frame frame;
+    frame.set_kind(ilrm::rt::Frame::SUBACK);
+    frame.set_ts_ns(now_ns());
+    frame.set_payload(ack.SerializeAsString());
+    const std::string bin = frame.SerializeAsString();
+    ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
   }
 
   void handleConnectionClosed(const WebSocketConnectionPtr& ws) override {
