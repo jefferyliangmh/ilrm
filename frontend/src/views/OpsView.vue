@@ -104,6 +104,16 @@ onMounted(() => { refresh(); loadLogs() })
       <pre class="log-box">{{ logText }}</pre>
     </div>
 
+    <!-- 升级回滚（FR-OPS-07） -->
+    <div class="panel log-panel">
+      <h4>升级回滚</h4>
+      <p class="muted">
+        当前版本：<b>{{ ops.version }}</b>。
+        升级：运行 publish.ps1 生成签名发布包 → 网关加载新版本（/config/version）。
+        回滚：运行 scripts/rollback.ps1 从备份目录恢复旧发布包并重启网关。
+      </p>
+    </div>
+
     <p class="muted">
       运维台已实现：总览/指标/诊断包/维护模式/备份/日志过滤/时间偏差；证书更换、升级回滚、在线会话、容量预测后续补齐。
     </p>
