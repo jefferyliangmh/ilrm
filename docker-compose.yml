@@ -29,16 +29,20 @@ services:
   emqx:
     image: emqx/emqx:5.8
     container_name: ilrm-emqx
-    hostname: ilrm-emqx
+    hostname: ilrm-emqx.local
     environment:
-      EMQX_NODE_NAME: emqx@ilrm-emqx
+      EMQX_NODE_NAME: emqx@ilrm-emqx.local
       EMQX_NODE_COOKIE: ilrm_cluster_cookie
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static
-      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx, emqx@ilrm-emqx2]'
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
     ports:
       - "1883:1883"   # MQTT（生产走 8883 TLS）
       - "8883:8883"   # MQTT over TLS
       - "18083:18083" # Dashboard
+    networks:
+      default:
+        aliases:
+          - ilrm-emqx.local
     volumes:
       - emqx_data:/opt/emqx/data
       - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
@@ -47,16 +51,20 @@ services:
   emqx2:
     image: emqx/emqx:5.8
     container_name: ilrm-emqx2
-    hostname: ilrm-emqx2
+    hostname: ilrm-emqx2.local
     environment:
-      EMQX_NODE_NAME: emqx@ilrm-emqx2
+      EMQX_NODE_NAME: emqx@ilrm-emqx2.local
       EMQX_NODE_COOKIE: ilrm_cluster_cookie
       EMQX_CLUSTER__DISCOVERY_STRATEGY: static
-      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx, emqx@ilrm-emqx2]'
+      EMQX_CLUSTER__STATIC__SEEDS: '[emqx@ilrm-emqx.local, emqx@ilrm-emqx2.local]'
     ports:
       - "1884:1883"
       - "8884:8883"
       - "18084:18083"
+    networks:
+      default:
+        aliases:
+          - ilrm-emqx2.local
     volumes:
       - emqx2_data:/opt/emqx/data
       - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
