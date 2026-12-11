@@ -26,6 +26,17 @@ async function getJsonAuth<T>(path: string, token: string): Promise<T> {
 export interface Health { status: string }
 export interface PointsResponse { count: number; points: PointMeta[] }
 
+// 运维台/自监控（后端 /api/ops，FR-OBS-01 指标集 + FR-OPS 服务状态）
+export interface OpsResponse {
+  gateway: string
+  certDays: number
+  points: number
+  wsClients: number
+  auditEvents: number
+  alarmEvents: number
+  services: { name: string; up: boolean }[]
+}
+
 // 报警（后端 /api/alarms 返回的事件日志最新状态；DISTINCT ON (point_id,kind)）
 export interface AlarmDto {
   id: number
@@ -55,6 +66,7 @@ export interface StatsResponse {
 export const http = {
   health: () => getJson<Health>('/health'),
   points: () => getJson<PointsResponse>('/points'),
+  ops: () => getJson<OpsResponse>('/ops'),
   alarms: () => getJson<{ alarms: AlarmDto[] }>('/alarms'),
   history: (pointIds: number[], fromNs: number, toNs: number) =>
     getJson<HistoryResponse>(`/history?points=${pointIds.join(',')}&from=${fromNs}&to=${toNs}`),

@@ -20,6 +20,7 @@ document.title = 'ILRM 工业实时监控'
         <RouterLink to="/alarms">报警</RouterLink>
         <RouterLink to="/audit">审计</RouterLink>
         <RouterLink to="/health">系统健康</RouterLink>
+        <RouterLink to="/ops">运维台</RouterLink>
       </nav>
       <span class="conn" :class="{ stale: staleMs > 0 && !connected }">
         {{ connected ? '已连接' : `数据停滞 ${(staleMs / 1000).toFixed(1)} s` }}

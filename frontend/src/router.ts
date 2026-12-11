@@ -9,5 +9,6 @@ export const router = createRouter({
     { path: '/alarms', name: 'alarms', component: () => import('./views/AlarmsView.vue'), meta: { title: '报警' } },
     { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计' } },
     { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },
+    { path: '/ops', name: 'ops', component: () => import('./views/OpsView.vue'), meta: { title: '运维台' } },
   ],
 })

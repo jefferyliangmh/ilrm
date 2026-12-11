@@ -371,6 +371,8 @@ public:
   ADD_METHOD_TO(ApiController::config, "/api/config", Get);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
+  ADD_METHOD_TO(ApiController::ops, "/ops", Get);
+  ADD_METHOD_TO(ApiController::ops, "/api/ops", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -611,6 +613,51 @@ public:
             static_cast<uint8_t>(ilrm::audit::Result::Failure));
     }
     const std::string body = "{\"days\":" + std::to_string(days) + ",\"level\":" + std::to_string(level) + "}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 运维台/自监控指标（FR-OBS-01 指标集 + FR-OPS 服务状态）：
+  // 返回网关健康、证书剩余天数、实时点数、WebSocket 客户端数、审计/报警计数、中间件端口状态。
+  void ops(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    // 证书剩余天数（FR-OBS-01 证书到期剩余天数）
+    const uint64_t na = cert_not_after_ns("D:/RW/ilrm/config/certs/server.crt");
+    const int64_t cert_days = ilrm::security::expiry_days(na, now_ns());
+
+    // WebSocket 客户端数（FR-OBS-01 指标之一，加锁读取广播集合）
+    size_t ws_clients = 0;
+    { std::lock_guard<std::mutex> lk(g_ws_mu); ws_clients = g_ws_clients.size(); }
+
+    // 报警事件总数（活跃态），审计事件数（内存环形缓冲）
+    long alarm_total = 0;
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg,
+          "SELECT count(*) FROM (SELECT DISTINCT ON (point_id, kind) state FROM alarm_event "
+          "ORDER BY point_id, kind, id DESC) t WHERE state IN ('UNACK','ACKED','SHELVED','RTNUN')");
+      if (res && PQntuples(res) > 0) alarm_total = std::atol(PQgetvalue(res, 0, 0));
+      if (res) PQclear(res);
+    }
+
+    // 中间件端口探测（服务名 + 端口）
+    const struct { const char* name; int port; } svcs[] = {
+      {"QuestDB 主库", 9000}, {"QuestDB 备库", 9010}, {"PostgreSQL 主库", 5432},
+      {"PostgreSQL 从库", 5433}, {"EMQX", 18083}, {"Keycloak", 8180},
+    };
+
+    std::string body = "{\"gateway\":\"ok\",\"certDays\":" + std::to_string(cert_days) +
+        ",\"points\":" + std::to_string(g_snapshot.all().size()) +
+        ",\"wsClients\":" + std::to_string(ws_clients) +
+        ",\"auditEvents\":" + std::to_string(g_audit.size()) +
+        ",\"alarmEvents\":" + std::to_string(alarm_total) + ",\"services\":[";
+    for (size_t i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++) {
+      if (i) body += ",";
+      body += "{\"name\":\"" + std::string(svcs[i].name) + "\",\"up\":" +
+              (port_open("127.0.0.1", svcs[i].port) ? "true" : "false") + "}";
+    }
+    body += "]}";
     auto r = HttpResponse::newHttpResponse();
     r->setStatusCode(k200OK);
     r->setContentTypeCode(CT_APPLICATION_JSON);
