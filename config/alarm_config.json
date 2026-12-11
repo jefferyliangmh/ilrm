@@ -5,6 +5,6 @@
     { "point_id": 1, "kind": "high",     "setpoint": 44, "deadband": 2, "on_delay_ms": 200, "off_delay_ms": 0,   "priority": 2, "requires_ack": true,  "area": "工艺" },
     { "point_id": 1, "kind": "highhigh", "setpoint": 47, "deadband": 2, "on_delay_ms": 50,  "off_delay_ms": 0,   "priority": 1, "requires_ack": true,  "area": "工艺" },
     { "point_id": 2, "kind": "low",      "setpoint": 40, "deadband": 1, "on_delay_ms": 100, "off_delay_ms": 0,   "priority": 3, "requires_ack": true,  "area": "工艺" },
-    { "point_id": 3, "kind": "discrete", "target_state": 1, "priority": 4, "requires_ack": false, "area": "设备" }
+    { "point_id": 5, "kind": "discrete", "target_state": 1, "priority": 4, "requires_ack": false, "area": "设备" }
   ]
 }

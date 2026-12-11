@@ -94,12 +94,12 @@ void pg_audit(const ilrm::audit::AuditEvent& e) {
   if (res) PQclear(res);
 }
 
-// 报警事件日志查询 helper（id → point_id/kind/occurred_at_ns/priority），供 ack/shelve 用
-bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_ns, int& prio) {
+// 报警事件日志查询 helper（id → point_id/kind/occurred_at_ns/priority/area），供 ack/shelve 用
+bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_ns, int& prio, std::string& area) {
   if (!g_pg) return false;
   char sql[128];
   std::snprintf(sql, sizeof sql,
-      "SELECT point_id, kind, occurred_at_ns, priority FROM alarm_event WHERE id = %llu",
+      "SELECT point_id, kind, occurred_at_ns, priority, area FROM alarm_event WHERE id = %llu",
       static_cast<unsigned long long>(id));
   PGresult* res = PQexec(g_pg, sql);
   bool ok = false;
@@ -108,6 +108,7 @@ bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_n
     kind = PQgetvalue(res, 0, 1);
     occ_ns = std::stoull(PQgetvalue(res, 0, 2));
     prio = std::atoi(PQgetvalue(res, 0, 3));
+    area = PQgetisnull(res, 0, 4) ? "" : PQgetvalue(res, 0, 4);
     ok = true;
   }
   if (res) PQclear(res);
@@ -115,15 +116,31 @@ bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_n
 }
 
 // 报警状态迁移：INSERT 一条事件日志（append-only，FR-ALARM-07 幂等键 = point_id+kind+occurred_at_ns）
-void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state) {
+void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state, const std::string& area) {
   if (!g_pg) return;
   char sql[256];
   std::snprintf(sql, sizeof sql,
-      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state) VALUES (%llu, '%s', %d, %llu, '%s')",
+      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
       static_cast<unsigned long long>(pid), kind.c_str(), prio,
-      static_cast<unsigned long long>(occ_ns), state);
+      static_cast<unsigned long long>(occ_ns), state, area.c_str());
   PGresult* res = PQexec(g_pg, sql);
   if (res) PQclear(res);
+}
+
+// 查询某点当前活跃报警数（供 /api/stats 的 alarmCount；DISTINCT ON 取每 (point_id,kind) 最新态再数活跃）
+long pg_alarm_count(uint64_t pid) {
+  if (!g_pg) return 0;
+  char sql[256];  // SQL 较长（含 DISTINCT ON 子查询 + 状态列表），缓冲区需足够避免截断
+  std::snprintf(sql, sizeof sql,
+      "SELECT count(*) FROM (SELECT DISTINCT ON (point_id, kind) state FROM alarm_event "
+      "WHERE point_id = %llu ORDER BY point_id, kind, id DESC) t "
+      "WHERE state IN ('UNACK','ACKED','SHELVED','RTNUN')",
+      static_cast<unsigned long long>(pid));
+  PGresult* res = PQexec(g_pg, sql);
+  long n = 0;
+  if (res && PQntuples(res) > 0) n = std::atol(PQgetvalue(res, 0, 0));
+  if (res) PQclear(res);
+  return n;
 }
 
 // ---- JWT 验证器（OIDC 资源服务器，FR-SEC-02/03）----
@@ -396,9 +413,9 @@ public:
     // 再过滤仍处于活跃态的状态（UNACK/ACKED/SHELVED/RTNUN），已恢复/正常的不在此列。
     std::string body = "{\"alarms\":[";
     if (g_pg) {
-      // 列序固定：0=id, 1=point_id, 2=kind, 3=priority, 4=state, 5=occurred_at_ns
+      // 列序固定：0=id, 1=point_id, 2=kind, 3=priority, 4=state, 5=occurred_at_ns, 6=area
       const char* sql =
-          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns "
+          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns, area "
           "FROM alarm_event ORDER BY point_id, kind, id DESC";
       PGresult* res = PQexec(g_pg, sql);
       bool first = true;
@@ -416,7 +433,8 @@ public:
                   ",\"kind\":\"" + std::string(PQgetvalue(res, i, 2)) + "\"" +
                   ",\"priority\":" + std::string(PQgetvalue(res, i, 3)) +
                   ",\"state\":\"" + state + "\"" +
-                  ",\"occurredAtNs\":" + std::string(PQgetvalue(res, i, 5)) + "}";
+                  ",\"occurredAtNs\":" + std::string(PQgetvalue(res, i, 5)) +
+                  ",\"area\":\"" + (PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6)) + "\"}";
         }
       }
       if (res) PQclear(res);
@@ -440,9 +458,9 @@ public:
     };
     Json::Value claims;
     if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
-    uint64_t pid = 0, occ_ns = 0; std::string kind; int prio = 0;
-    if (!alarm_lookup(id, pid, kind, occ_ns, prio)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
-    alarm_insert_state(pid, kind, occ_ns, prio, "ACKED");
+    uint64_t pid = 0, occ_ns = 0; std::string kind, area; int prio = 0;
+    if (!alarm_lookup(id, pid, kind, occ_ns, prio, area)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    alarm_insert_state(pid, kind, occ_ns, prio, "ACKED", area);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
@@ -459,9 +477,9 @@ public:
     };
     Json::Value claims;
     if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
-    uint64_t pid = 0, occ_ns = 0; std::string kind; int prio = 0;
-    if (!alarm_lookup(id, pid, kind, occ_ns, prio)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
-    alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED");
+    uint64_t pid = 0, occ_ns = 0; std::string kind, area; int prio = 0;
+    if (!alarm_lookup(id, pid, kind, occ_ns, prio, area)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED", area);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
@@ -559,12 +577,15 @@ public:
           min_ts = row[1].asUInt64() / 1'000'000ULL;
           has2 = true;
         }
+        // 该点当前活跃报警数（FR-ALARM 实时统计；查 PostgreSQL alarm_event 最新态）
+        uint64_t pid = 0;
+        try { pid = std::stoull(point); } catch (...) {}
         const std::string body = "{\"point\":" + point +
             ",\"max\":" + (has ? std::to_string(max_v) : "null") +
             ",\"maxT\":" + std::to_string(max_ts) +
             ",\"min\":" + (has2 ? std::to_string(min_v) : "null") +
             ",\"minT\":" + std::to_string(min_ts) +
-            ",\"alarmCount\":0}";
+            ",\"alarmCount\":" + std::to_string(pg_alarm_count(pid)) + "}";
         respond(k200OK, body);
       });
     });

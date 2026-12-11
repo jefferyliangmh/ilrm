@@ -21,9 +21,10 @@ export interface Frame {
 }
 
 export interface AlarmSummary {
-  id: string
+  id: number
   pointId: number
   name: string
+  kind: string
   priority: 1 | 2 | 3 | 4
   state: 'NORM' | 'UNACK' | 'ACKED' | 'RTNUN' | 'SHELVED' | 'DSUPPR' | 'RUNSUPP' | 'OOS'
   active: boolean

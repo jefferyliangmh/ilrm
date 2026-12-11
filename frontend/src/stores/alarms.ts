@@ -20,5 +20,10 @@ export const useAlarms = defineStore('alarms', () => {
     }
   }
 
-  return { items, active, unackHigh, byPriority, upsert }
+  // 全量替换（/api/alarms 返回当前活跃报警全量，已闭环的报警应移除）
+  function replace(alarms: AlarmSummary[]) {
+    items.value = alarms
+  }
+
+  return { items, active, unackHigh, byPriority, upsert, replace }
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 审计日志视图（FR-SEC-01）：需 OIDC 令牌（RBAC 保护 /api/audit）。
 import { ref } from 'vue'
-import { http } from '../api/http'
+import { http, setToken } from '../api/http'
 import type { AuditEvent } from '../types'
 
 const token = ref('')
@@ -15,6 +15,7 @@ const RESULT_NAMES = ['成功', '拒绝', '失败']
 async function query() {
   loading.value = true
   error.value = ''
+  setToken(token.value)   // 保存令牌，供报警确认/搁置等受保护端点共享（生产走 OIDC 完整登录）
   try {
     const r = await http.audit(token.value)
     events.value = r.audit

@@ -3,6 +3,14 @@ import type { PointMeta, AuditEvent } from '../types'
 
 const BASE = '/api'
 
+// 认证令牌：存 localStorage（审计页输入后共享给报警确认/搁置；生产走 OIDC 完整登录流程）
+const TOKEN_KEY = 'ilrm_token'
+export function setToken(t: string) { localStorage.setItem(TOKEN_KEY, t) }
+function authHeader(): HeadersInit {
+  const t = localStorage.getItem(TOKEN_KEY) || ''
+  return t ? { Authorization: `Bearer ${t}` } : {}
+}
+
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`)
   if (!res.ok) throw new Error(`${path} -> ${res.status}`)
@@ -17,6 +25,16 @@ async function getJsonAuth<T>(path: string, token: string): Promise<T> {
 
 export interface Health { status: string }
 export interface PointsResponse { count: number; points: PointMeta[] }
+
+// 报警（后端 /api/alarms 返回的事件日志最新状态；DISTINCT ON (point_id,kind)）
+export interface AlarmDto {
+  id: number
+  pointId: number
+  kind: string
+  priority: number
+  state: string
+  occurredAtNs: number
+}
 
 // 历史查询响应（后端 /api/history）
 export interface HistoryResponse {
@@ -37,20 +55,20 @@ export interface StatsResponse {
 export const http = {
   health: () => getJson<Health>('/health'),
   points: () => getJson<PointsResponse>('/points'),
-  alarms: () => getJson<{ alarms: unknown[] }>('/alarms'),
+  alarms: () => getJson<{ alarms: AlarmDto[] }>('/alarms'),
   history: (pointIds: number[], fromNs: number, toNs: number) =>
     getJson<HistoryResponse>(`/history?points=${pointIds.join(',')}&from=${fromNs}&to=${toNs}`),
   stats: (pointId: number, fromNs: number, toNs: number) =>
     getJson<StatsResponse>(`/stats?point=${pointId}&from=${fromNs}&to=${toNs}`),
   audit: (token: string) => getJsonAuth<{ audit: AuditEvent[] }>('/audit', token),
-  ack: async (id: string) => {
-    const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST' })
+  ack: async (id: number) => {
+    const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST', headers: authHeader() })
     if (!res.ok) throw new Error(`ack ${id} -> ${res.status}`)
   },
-  shelve: async (id: string, reason: string) => {
+  shelve: async (id: number, reason: string) => {
     const res = await fetch(`${BASE}/alarms/${id}/shelve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...authHeader(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason }),
     })
     if (!res.ok) throw new Error(`shelve ${id} -> ${res.status}`)

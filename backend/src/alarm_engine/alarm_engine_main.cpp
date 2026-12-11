@@ -58,6 +58,12 @@ struct Runtime {
   uint64_t occurred_at_ns = 0;  // 进入活动态的源时间（FR-ALARM-07 幂等键）
 };
 
+// 离散量运行时（FR-ALARM-01 离散进入某一状态）：跟踪当前是否命中目标状态（bool == target_state）
+struct DiscreteRuntime {
+  bool active = false;          // 当前是否处于离散报警
+  uint64_t occurred_at_ns = 0;  // 进入活动态的源时间（幂等键）
+};
+
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
@@ -65,15 +71,15 @@ bool pg_connect() {
   return g_pg && PQstatus(g_pg) == CONNECTION_OK;
 }
 
-// 报警事件日志（append-only）：每次状态迁移 INSERT 一条
+// 报警事件日志（append-only）：每次状态迁移 INSERT 一条（含责任区 area，供 SR-03 责任区 RBAC 过滤）
 void pg_insert_event(const AlarmRule& r, uint64_t occurred_at_ns, State s) {
   if (!g_pg) return;
   char sql[512];
   std::snprintf(sql, sizeof sql,
-      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state) "
-      "VALUES (%llu, '%s', %d, %llu, '%s')",
+      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) "
+      "VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
       static_cast<unsigned long long>(r.point_id), r.kind.c_str(), r.priority,
-      static_cast<unsigned long long>(occurred_at_ns), to_string(s));
+      static_cast<unsigned long long>(occurred_at_ns), to_string(s), r.area.c_str());
   PGresult* res = PQexec(g_pg, sql);
   if (res) PQclear(res);
 }
@@ -120,10 +126,11 @@ int main() {
   if (rules.empty()) return 1;
   if (!pg_connect()) std::fprintf(stderr, "[alarm-engine] PostgreSQL 连接失败（事件不入库）\n");
 
-  // 2. 每个模拟量规则初始化运行时（LimitDetector + Record）
-  std::unordered_map<std::string, Runtime> rt;  // 键 = point_id:kind
+  // 2. 初始化运行时：模拟量（LimitDetector + Record）+ 离散量（DiscreteRuntime）
+  std::unordered_map<std::string, Runtime> rt;        // 模拟量：键 = point_id:kind
+  std::unordered_map<uint64_t, DiscreteRuntime> drt;  // 离散量：键 = point_id
   for (const auto& r : rules) {
-    if (r.kind == "discrete") continue;  // 离散量检测后续扩展
+    if (r.kind == "discrete") { drt[r.point_id] = DiscreteRuntime{}; continue; }
     LimitDetector::Config c;
     c.kind = (r.kind == "high") ? LimitKind::High :
              (r.kind == "highhigh") ? LimitKind::HighHigh :
@@ -164,8 +171,33 @@ int main() {
       const uint64_t ts_ns = (p.timestamp ? p.timestamp : now_ns() / 1'000'000ULL) * 1'000'000ULL;
       for (const auto& m : p.metrics) {
         const uint64_t pid = sim::point_id_of(m.name);
-        // 只处理模拟量；离散量/偏差/变化率/质量检测后续扩展（FR-ALARM-01 完整检测类型）
-        if (pid == 0 || m.kind != Metric::Kind::Double) continue;
+        if (pid == 0) continue;
+
+        // 离散量检测（FR-ALARM-01 离散进入某一状态）：bool == target_state 触发/恢复
+        if (m.kind == Metric::Kind::Bool) {
+          auto dit = drt.find(pid);
+          if (dit == drt.end()) continue;
+          // 查该点的离散规则（target_state）
+          const AlarmRule* dr = nullptr;
+          for (const auto& r : rules) { if (r.point_id == pid && r.kind == "discrete") { dr = &r; break; } }
+          if (!dr) continue;
+          const bool hit = (m.boolean_value == (dr->target_state != 0));
+          DiscreteRuntime& d = dit->second;
+          if (hit && !d.active) {          // 进入离散报警
+            d.active = true;
+            d.occurred_at_ns = ts_ns;
+            pg_insert_event(*dr, d.occurred_at_ns, State::Unack);
+            std::fprintf(stderr, "[alarm-engine] 点 %llu discrete -> UNACK\n", static_cast<unsigned long long>(pid));
+          } else if (!hit && d.active) {   // 退出离散报警（恢复未确认）
+            d.active = false;
+            pg_insert_event(*dr, d.occurred_at_ns, State::RtnUnack);
+            std::fprintf(stderr, "[alarm-engine] 点 %llu discrete -> RTNUN\n", static_cast<unsigned long long>(pid));
+          }
+          continue;
+        }
+
+        // 只处理模拟量（Double）；偏差/变化率/质量检测后续扩展（FR-ALARM-01 完整检测类型）
+        if (m.kind != Metric::Kind::Double) continue;
 
         // 遍历该点的所有报警规则（high/highhigh/low/lowlow），每条规则独立检测 + 独立状态机
         for (const auto& r : rules) {
