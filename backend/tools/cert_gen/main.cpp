@@ -120,9 +120,9 @@ int main() {
   EVP_PKEY* server_key = gen_key();
   X509* server = make_cert(server_key, "localhost", 30, ca, ca_key, Kind::Server);
 
-  // 3. 客户端证书（CA 签发，30 天）
+  // 3. 客户端证书（CA 签发，30 天）；CN = Edge Node ID（SR-02 设备证书身份绑定 Sparkplug Edge Node ID）
   EVP_PKEY* client_key = gen_key();
-  X509* client = make_cert(client_key, "client1", 30, ca, ca_key, Kind::Client);
+  X509* client = make_cert(client_key, "ilrm-collector-1", 30, ca, ca_key, Kind::Client);
 
   // 4. 写 PEM
   write_x509((prefix + "ca.crt").c_str(), ca);

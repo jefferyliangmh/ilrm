@@ -74,7 +74,7 @@ export const usePoints = defineStore('points', () => {
   }
   function formatValue(id: number): string {
     if (!hasPoint[id]) return '—'
-    return isBool[id] ? String(values[id]) : values[id].toFixed(3)
+    return isBool[id] ? (values[id] >= 1 ? '开' : '关') : values[id].toFixed(3)
   }
   function timeOf(id: number): string {
     return sourceTsMs[id] ? new Date(sourceTsMs[id]).toLocaleTimeString() : '—'

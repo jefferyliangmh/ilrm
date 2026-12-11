@@ -79,10 +79,12 @@ int main() {
   conn.keepAliveInterval = 20;
   conn.will = &will;
 
-  // TLS（SR-01）：不验证服务器证书（演示自签）；生产设 enableServerCertAuth=1 + trustStore=ca.crt
+  // TLS（SR-01 加密 + SR-02 双向 TLS）：客户端证书（CN=Edge Node ID）供 EMQX 验证设备身份
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
   ssl.enableServerCertAuth = 0;
   ssl.trustStore = nullptr;
+  ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";   // 客户端证书（CN=ilrm-collector-1）
+  ssl.privateKey = "D:/RW/ilrm/config/certs/client.key"; // 客户端私钥
   conn.ssl = &ssl;
 
   rc = MQTTClient_connect(client, &conn);
