@@ -96,6 +96,20 @@ if(ILRM_BUILD_OPCUA)
       if(ILRM_OPCUA_ENCRYPT)
         target_compile_definitions(ilrm_opcua_client PRIVATE ILRM_OPCUA_ENCRYPT)
       endif()
+
+      # OPC UA Server 只读（FR-ACQ-02）：订阅 NDATA → 快照 → 加密暴露当前值供 SCADA 只读
+      add_executable(ilrm_opcua_server_readonly src/acq_opcua/opcua_server_readonly_main.cpp)
+      target_link_libraries(ilrm_opcua_server_readonly PRIVATE ilrm_core open62541::open62541 eclipse-paho-mqtt-c::paho-mqtt3cs OpenSSL::Crypto)
+      if(ILRM_OPCUA_ENCRYPT)
+        target_compile_definitions(ilrm_opcua_server_readonly PRIVATE ILRM_OPCUA_ENCRYPT)
+      endif()
+
+      # OPC UA 只读验收客户端（FR-ACQ-02 验收工具）：读 4841 只读服务器的点值
+      add_executable(ilrm_opcua_readonly_client tools/opcua_readonly_client/main.cpp)
+      target_link_libraries(ilrm_opcua_readonly_client PRIVATE ilrm_core open62541::open62541 OpenSSL::Crypto)
+      if(ILRM_OPCUA_ENCRYPT)
+        target_compile_definitions(ilrm_opcua_readonly_client PRIVATE ILRM_OPCUA_ENCRYPT)
+      endif()
     else()
       message(STATUS "paho-mqtt 未找到，跳过 ilrm_opcua_client")
     endif()
