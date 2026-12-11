@@ -126,7 +126,7 @@ async function save() {
 function applyProp(key: string, value: any) {
   const node = selectedNode.value
   if (!node) return
-  if (key === 'label') { node.setData({ ...node.getData(), label: value }); node.setLabelAt(0, value) }
+  if (key === 'label') { node.setData({ ...node.getData(), label: value }); node.attr('label/text', value) }
   else if (key === 'pointId') { node.setData({ ...node.getData(), pointId: value }) }
   else if (key === 'fill') { node.attr('body/fill', value) }
 }
