@@ -397,7 +397,7 @@ void mqtt_thread_fn() {
       }
       // 广播增量（FR-RT-02 二进制 Protobuf 帧：Frame{DELTA, payload=Delta 序列化}）
       const std::string bin = make_frame(ilrm::rt::Frame::DELTA, batch).SerializeAsString();
-      // 复制客户端列表后释放锁；异步 queueInLoop 发送，避免 MQTT 回调线程同步 send 阻塞导致死锁
+      // 复制客户端列表后释放锁；异步 queueInLoop + connected 检查发送，避免同步 send 阻塞 event loop 死锁
       std::vector<WebSocketConnectionPtr> targets;
       {
         std::lock_guard<std::mutex> lk(g_ws_mu);
@@ -405,12 +405,14 @@ void mqtt_thread_fn() {
       }
       for (const auto& ws : targets) {
         if (!ws) continue;
-        try {
-          auto data = std::make_shared<std::string>(bin);
-          drogon::app().getLoop()->queueInLoop([ws, data]() {
-            ws->send(data->data(), data->size(), WebSocketMessageType::Binary);
-          });
-        } catch (...) { /* 客户端断开等异常忽略，不阻塞主链路 */ }
+        auto data = std::make_shared<std::string>(bin);
+        drogon::app().getLoop()->queueInLoop([ws, data]() {
+          try {
+            if (ws->connected()) {
+              ws->send(data->data(), data->size(), WebSocketMessageType::Binary);
+            }
+          } catch (...) { /* 发送异常忽略 */ }
+        });
       }
     }
     MQTTClient_freeMessage(&msg);
