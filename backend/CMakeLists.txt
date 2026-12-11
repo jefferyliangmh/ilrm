@@ -72,6 +72,10 @@ if(ILRM_BUILD_UNS_EDGE)
     # 心跳监控（主备冗余集成，阶段 4）
     add_executable(ilrm_heartbeat_monitor tools/heartbeat_monitor/main.cpp)
     target_link_libraries(ilrm_heartbeat_monitor PRIVATE ilrm_core eclipse-paho-mqtt-c::paho-mqtt3cs)
+
+    # 备份采集器（FR-HA-01：主失联 3s 内真正接管发布 NBIRTH/NDATA）
+    add_executable(ilrm_backup_edge tools/backup_edge/main.cpp)
+    target_link_libraries(ilrm_backup_edge PRIVATE ilrm_core eclipse-paho-mqtt-c::paho-mqtt3cs)
   else()
     message(STATUS "paho-mqtt 未找到，跳过 ilrm_uns_edge")
   endif()
