@@ -1,16 +1,30 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { usePoints } from './stores/points'
+import { http } from './api/http'
 
 // 数据停滞时长（FR-RT-04）：断线/退避期间显示，而非静默停在最后一帧。
 const points = usePoints()
 const staleMs = computed(() => points.staleMs)
 const connected = computed(() => points.connected)
 document.title = 'ILRM 工业实时监控'
+
+// 维护模式横幅（FR-OPS-08）：轮询 /api/ops 检查，开启时全局显示
+const maintenance = ref(false)
+let maintTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  const check = async () => {
+    try { maintenance.value = (await http.ops()).maintenance === true } catch { /* 忽略 */ }
+  }
+  check()
+  maintTimer = setInterval(check, 10000)  // 10s 轮询
+})
+onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
 </script>
 
 <template>
   <div class="app-shell">
+    <div v-if="maintenance" class="maint-banner">⚠ 维护模式已开启 —— 报警确认/搁置可能暂停，请关注运维公告</div>
     <header class="topbar">
       <span class="brand">ILRM 工业实时监控</span>
       <nav>
@@ -31,3 +45,10 @@ document.title = 'ILRM 工业实时监控'
     <main><RouterView /></main>
   </div>
 </template>
+
+<style scoped>
+.maint-banner {
+  background: #f6d9a0; color: #6b4a00; font-weight: 600;
+  padding: 6px 16px; text-align: center; font-size: 14px;
+}
+</style>

@@ -30,6 +30,7 @@ export interface PointsResponse { count: number; points: PointMeta[] }
 export interface OpsResponse {
   gateway: string
   version: string
+  maintenance: boolean
   certDays: number
   points: number
   wsClients: number

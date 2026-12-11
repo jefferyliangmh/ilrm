@@ -151,6 +151,7 @@ bool g_jwt_ready = false;
 // ---- 画面配置（只读，rt-gateway「画面配置只读 API」）----
 std::string g_alarm_config = "{}";
 std::string g_config_version = "unknown";  // 当前生效发布包版本（读 release/current.json，FR-ENG-05）
+bool g_maintenance = false;                 // 维护模式（FR-OPS-08，持久化 release/maintenance.json）
 
 static void audit(uint16_t action, uint32_t resource, uint8_t result) {
   ilrm::audit::AuditEvent e;
@@ -390,6 +391,10 @@ public:
   ADD_METHOD_TO(ApiController::config, "/api/config", Get);
   ADD_METHOD_TO(ApiController::config_version, "/config/version", Get);
   ADD_METHOD_TO(ApiController::config_version, "/api/config/version", Get);
+  ADD_METHOD_TO(ApiController::ops_maintenance, "/ops/maintenance", Get);
+  ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Get);
+  ADD_METHOD_TO(ApiController::ops_maintenance, "/ops/maintenance", Post);
+  ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Post);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
@@ -632,6 +637,28 @@ public:
     cb(r);
   }
 
+  // 维护模式（FR-OPS-08）：GET 查询状态，POST 切换（即时生效项之一，FR-OPS-12 列明可即时生效）
+  void ops_maintenance(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    if (req->getMethod() == Post) {
+      // 切换：body {"enabled": true/false}，持久化 release/maintenance.json，记录审计
+      Json::Value root;
+      Json::CharReaderBuilder rb;
+      std::string errs;
+      std::istringstream js(std::string(req->getBody()));
+      if (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("enabled"))
+        g_maintenance = root["enabled"].asBool();
+      std::ofstream f("D:/RW/ilrm/release/maintenance.json");
+      if (f) f << "{\"enabled\":" << (g_maintenance ? "true" : "false") << "}";
+      audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
+            static_cast<uint8_t>(ilrm::audit::Result::Success));
+    }
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody("{\"maintenance\":" + std::string(g_maintenance ? "true" : "false") + "}");
+    cb(r);
+  }
+
   // 证书到期检查（FR-SEC-05 运行时触发）：返回剩余天数+级别；到期/即将到期记录审计
   void cert(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
     const uint64_t na = cert_not_after_ns("D:/RW/ilrm/config/certs/server.crt");
@@ -678,7 +705,8 @@ public:
     };
 
     std::string body = "{\"gateway\":\"ok\",\"version\":\"" + g_config_version + "\"," +
-        "\"certDays\":" + std::to_string(cert_days) +
+        "\"maintenance\":" + std::string(g_maintenance ? "true" : "false") +
+        ",\"certDays\":" + std::to_string(cert_days) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"auditEvents\":" + std::to_string(g_audit.size()) +
@@ -881,6 +909,21 @@ int main() {
       if (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("version"))
         g_config_version = root["version"].asString();
       std::fprintf(stderr, "[gw] 发布包版本 %s\n", g_config_version.c_str());
+    }
+  }
+
+  // 加载维护模式状态（FR-OPS-08 持久化，重启不丢）
+  {
+    std::ifstream f("D:/RW/ilrm/release/maintenance.json");
+    if (f) {
+      std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      Json::CharReaderBuilder rb;
+      Json::Value root;
+      std::string errs;
+      std::istringstream js(json);
+      if (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("enabled"))
+        g_maintenance = root["enabled"].asBool();
+      std::fprintf(stderr, "[gw] 维护模式 %s\n", g_maintenance ? "开启" : "关闭");
     }
   }
 
