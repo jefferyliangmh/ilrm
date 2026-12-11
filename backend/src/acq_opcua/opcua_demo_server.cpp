@@ -9,20 +9,41 @@
 #include <csignal>
 #include <thread>
 
+#include "ilrm/opcua/cert_loader.hpp"
+
 namespace {
 volatile sig_atomic_t g_stop = 0;
 void on_signal(int) { g_stop = 1; }
 } // namespace
 
 int main() {
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::signal(SIGINT, on_signal);
 #ifdef SIGTERM
   std::signal(SIGTERM, on_signal);
 #endif
 
+  // 加密配置（SR-01：OPC UA 生产策略不得使用 None）。
+  // 注意：open62541[openssl] 1.5.10 Windows 构建在 UA_ServerConfig_setDefaultWithSecurityPolicies
+  // 内部崩溃（库级问题）。定义 ILRM_OPCUA_ENCRYPT 启用加密（需库修复后验证）。
   UA_Server* server = UA_Server_new();
   UA_ServerConfig* cfg = UA_Server_getConfig(server);
-  UA_ServerConfig_setDefault(cfg);
+#ifdef ILRM_OPCUA_ENCRYPT
+  UA_ByteString cert = ilrm::opcua::load_cert_der("D:/RW/ilrm/config/certs/server.crt");
+  UA_ByteString key = ilrm::opcua::load_key_der("D:/RW/ilrm/config/certs/server.key");
+  UA_ByteString ca = ilrm::opcua::load_cert_der("D:/RW/ilrm/config/certs/ca.crt"); // 信任 CA（客户端证书由 CA 签发）
+  UA_ByteString empty = UA_BYTESTRING_NULL;
+  if (cert.length == 0 || key.length == 0 ||
+      UA_ServerConfig_setDefaultWithSecurityPolicies(cfg, 4840, &cert, &key,
+          &ca, 1, &empty, 0, &empty, 0) != UA_STATUSCODE_GOOD) {
+    std::fprintf(stderr, "[opcua-demo] 加密配置失败，回退无加密（None）\n");
+    UA_ServerConfig_setDefault(cfg);
+  } else {
+    std::fprintf(stderr, "[opcua-demo] 加密已启用（Basic256Sha256 + SignAndEncrypt）\n");
+  }
+#else
+  UA_ServerConfig_setDefault(cfg); // 演示默认 None（SR-01 生产禁用；加密代码见 ILRM_OPCUA_ENCRYPT）
+#endif
 
   // 3 个变量：ns=1;i=1 温度(double)、i=2 压力(double)、i=3 泵状态(bool)
   UA_NodeId ids[3];

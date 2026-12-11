@@ -5,8 +5,12 @@
   "dependencies": [
     "drogon",
     "paho-mqtt",
-    "open62541",
+    {
+      "name": "open62541",
+      "features": ["openssl"]
+    },
     "libmodbus",
-    "iceoryx"
+    "iceoryx",
+    "libpq"
   ]
 }

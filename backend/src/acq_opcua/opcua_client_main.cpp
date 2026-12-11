@@ -13,8 +13,11 @@
 #include <thread>
 
 #include "ilrm/common/sample.hpp"
+#include "ilrm/opcua/cert_loader.hpp"
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sparkplug/sparkplug.hpp"
+
+#include <open62541/plugin/certificategroup_default.h>
 
 using namespace ilrm;
 using namespace ilrm::sparkplug;
@@ -57,10 +60,28 @@ int main() {
   std::signal(SIGTERM, on_signal);
 #endif
 
-  // ---- 1. 连接 OPC UA 服务器 ----
+  // ---- 1. 连接 OPC UA 服务器（SR-01 加密；堆配置避免栈溢出）----
   UA_Client* ua = UA_Client_new();
-  UA_ClientConfig_setDefault(UA_Client_getConfig(ua));
-  UA_Client_getConfig(ua)->timeout = 30000; // 演示服务器 1s 步进较慢，连接超时放宽到 30s
+  UA_ClientConfig* ua_cfg = UA_Client_getConfig(ua);
+#ifdef ILRM_OPCUA_ENCRYPT
+  UA_ByteString ua_cert = ilrm::opcua::load_cert_der("D:/RW/ilrm/config/certs/client.crt");
+  UA_ByteString ua_key = ilrm::opcua::load_key_der("D:/RW/ilrm/config/certs/client.key");
+  UA_ByteString ua_trust = ilrm::opcua::load_cert_der("D:/RW/ilrm/config/certs/server.crt");
+  if (ua_cert.length && ua_key.length && ua_trust.length) {
+    UA_ClientConfig_setDefaultEncryption(ua_cfg, ua_cert, ua_key, &ua_trust, 1, nullptr, 0);
+    ua_cfg->securityMode = UA_MESSAGESECURITYMODE_SIGNANDENCRYPT;
+    ua_cfg->securityPolicyUri = UA_STRING_ALLOC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
+    // 演示：接受任意服务器证书（生产用 CA 验证 + ApplicationUri 校验）
+    UA_CertificateGroup_AcceptAll(&ua_cfg->certificateVerification);
+    std::fprintf(stderr, "[acq-opcua] 加密已启用（Basic256Sha256 + SignAndEncrypt）\n");
+  } else {
+    UA_ClientConfig_setDefault(ua_cfg);
+    std::fprintf(stderr, "[acq-opcua] 证书加载失败，回退无加密\n");
+  }
+#else
+  UA_ClientConfig_setDefault(ua_cfg);
+#endif
+  ua_cfg->timeout = 30000; // 演示服务器 1s 步进较慢，连接超时放宽到 30s
   UA_StatusCode s = UA_Client_connect(ua, "opc.tcp://127.0.0.1:4840");
   if (s != UA_STATUSCODE_GOOD) {
     std::fprintf(stderr, "[acq-opcua] OPC UA 连接失败 status=0x%08x\n", static_cast<unsigned>(s));
