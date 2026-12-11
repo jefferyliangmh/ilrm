@@ -42,7 +42,7 @@ int main() {
   std::signal(SIGTERM, on_signal);
 #endif
 
-  // 1) QuestDB ILP 写入器
+  // 1) QuestDB ILP 写入器（主库 9009）
   IlpWriter::Config wcfg;
   wcfg.host = "127.0.0.1";
   wcfg.port = 9009;
@@ -50,6 +50,15 @@ int main() {
   if (!writer.connect()) {
     // 存储转发：QuestDB 暂不可达不退出，转 spool 落盘，恢复后自动补传（FR-FLOW-04）
     std::fprintf(stderr, "[hist-writer] QuestDB 暂不可达，转 spool 落盘，恢复后自动补传\n");
+  }
+
+  // 1b) QuestDB 备库双写（自研同步：同一 MQTT 流同时写主备，替代开源版缺失的内置复制）
+  IlpWriter::Config scfg;
+  scfg.host = "127.0.0.1";
+  scfg.port = 9011;
+  IlpWriter writer_standby(scfg);
+  if (!writer_standby.connect()) {
+    std::fprintf(stderr, "[hist-writer] QuestDB 备库暂不可达（仅写主库）\n");
   }
 
   // 2) MQTT 订阅（同步客户端 MQTT 3.1.1，EMQX 跨版本路由）
@@ -90,6 +99,7 @@ int main() {
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
       // 尝试重连（QuestDB 断线后恢复；connect 幂等）
       if (!writer.is_open()) writer.connect();
+      if (!writer_standby.is_open()) writer_standby.connect();
 
       // 先补传积压（若 QuestDB 已恢复）
       if (writer.is_open() && spool_q.size() > 0) {
@@ -135,8 +145,10 @@ int main() {
         } else {
           (void)spool_q.append(s); // QuestDB 不可达 → 落 spool
         }
+        if (writer_standby.is_open()) writer_standby.write(s); // 备库双写
       }
       writer.flush();
+      writer_standby.flush();
     }
     MQTTClient_freeMessage(&msg);
     MQTTClient_free(t);

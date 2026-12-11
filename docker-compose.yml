@@ -13,6 +13,18 @@ services:
     environment:
       QDB_LINE_DEFAULT_PARTITION_BY: DAY
 
+  # QuestDB 备库（自研双写同步：hist-writer 同时写主备，开源版无内置复制的替代方案）
+  questdb-standby:
+    image: questdb/questdb:10.2.0
+    container_name: ilrm-questdb-standby
+    ports:
+      - "9010:9000"   # REST / SQL（备库）
+      - "9011:9009"   # ILP（备库写入端口）
+    volumes:
+      - questdb_standby_data:/root/.questdb
+    environment:
+      QDB_LINE_DEFAULT_PARTITION_BY: DAY
+
   postgres:
     image: postgres:16
     container_name: ilrm-postgres
@@ -110,6 +122,7 @@ services:
 
 volumes:
   questdb_data:
+  questdb_standby_data:
   pg_data:
   pg_standby_data:
   emqx_data:
