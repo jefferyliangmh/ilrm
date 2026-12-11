@@ -7,12 +7,15 @@
 #include <drogon/WebSocketController.h>
 #include <MQTTClient.h>
 #include <json/json.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -26,6 +29,7 @@
 
 #include "ilrm/common/sample.hpp"
 #include "ilrm/audit/audit.hpp"
+#include "ilrm/security/cert_expiry.hpp"
 #include "ilrm/security/jwt_verify.hpp"
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sparkplug/sparkplug.hpp"
@@ -94,6 +98,23 @@ bool verify_auth(const HttpRequestPtr& req, Json::Value& claims) {
       ilrm::security::jwt_expired(claims["exp"].asUInt64(), now_ns() / 1'000'000'000ULL))
     return false;
   return true;
+}
+
+// 读取 PEM 证书的 notAfter（纳秒）；失败返回 0
+uint64_t cert_not_after_ns(const std::string& path) {
+  BIO* bio = BIO_new_file(path.c_str(), "rb");
+  if (!bio) return 0;
+  X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+  BIO_free(bio);
+  if (!cert) return 0;
+  const ASN1_TIME* na = X509_get0_notAfter(cert);
+  struct tm tm;
+  uint64_t ns = 0;
+  if (ASN1_TIME_to_tm(na, &tm)) {
+    ns = static_cast<uint64_t>(_mkgmtime(&tm)) * 1'000'000'000ULL;
+  }
+  X509_free(cert);
+  return ns;
 }
 
 // 同步式 QuestDB /exec 查询（回调返回解析后的 JSON root）
@@ -238,6 +259,8 @@ public:
   ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
   ADD_METHOD_TO(ApiController::config, "/config", Get);
   ADD_METHOD_TO(ApiController::config, "/api/config", Get);
+  ADD_METHOD_TO(ApiController::cert, "/cert", Get);
+  ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -391,6 +414,24 @@ public:
     r->setStatusCode(k200OK);
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody(g_alarm_config);
+    cb(r);
+  }
+
+  // 证书到期检查（FR-SEC-05 运行时触发）：返回剩余天数+级别；到期/即将到期记录审计
+  void cert(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const uint64_t na = cert_not_after_ns("D:/RW/ilrm/config/certs/server.crt");
+    const uint64_t now = now_ns();
+    const int64_t days = ilrm::security::expiry_days(na, now);
+    const int level = ilrm::security::expiry_level(na, now, 30);
+    if (level >= 2) {
+      audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
+            static_cast<uint8_t>(ilrm::audit::Result::Failure));
+    }
+    const std::string body = "{\"days\":" + std::to_string(days) + ",\"level\":" + std::to_string(level) + "}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
     cb(r);
   }
 
