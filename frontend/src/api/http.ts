@@ -94,6 +94,15 @@ export const http = {
     const res = await fetch(`${BASE}/dict/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
     if (!res.ok) throw new Error(`dict retire -> ${res.status}`)
   },
+  alarmRules: () => getJson<{ rules: { id: number; pointId: number; kind: string; setpoint: number | null; deadband: number; onDelayMs: number; offDelayMs: number; priority: number; requiresAck: boolean; area: string; targetState: number | null; status: string }[] }>('/alarms/rules'),
+  alarmRuleSave: async (r: { id?: number; pointId: number; kind: string; setpoint: number; deadband: number; onDelayMs: number; offDelayMs: number; priority: number; requiresAck: boolean; area: string; targetState: number }) => {
+    const res = await fetch(`${BASE}/alarms/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) })
+    if (!res.ok) throw new Error(`alarm rule save -> ${res.status}`)
+  },
+  alarmRuleRetire: async (id: number, status: string) => {
+    const res = await fetch(`${BASE}/alarms/rules/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+    if (!res.ok) throw new Error(`alarm rule retire -> ${res.status}`)
+  },
   gfxSave: async (name: string, screenJson: string) => {
     const res = await fetch(`${BASE}/gfx`, {
       method: 'POST',

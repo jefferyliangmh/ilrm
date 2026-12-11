@@ -60,6 +60,20 @@ async function retirePoint(id: number, to: string) {
   try { await http.metaPointRetire(id, to); await load() } catch (e) { console.error(e) }
 }
 
+// 报警规则（FR-CFG 报警域）
+const alarmRules = ref<{ id: number; pointId: number; kind: string; setpoint: number | null; deadband: number; onDelayMs: number; offDelayMs: number; priority: number; requiresAck: boolean; area: string; targetState: number | null; status: string }[]>([])
+const ruleForm = ref({ pointId: 1, kind: 'high', setpoint: 50, deadband: 1, onDelayMs: 0, offDelayMs: 0, priority: 2, requiresAck: true, area: '工艺', targetState: 0 })
+async function loadRules() {
+  try { alarmRules.value = (await http.alarmRules()).rules } catch { /* 忽略 */ }
+}
+async function saveRule() {
+  if (!ruleForm.value.pointId || !ruleForm.value.kind) return
+  try { await http.alarmRuleSave(ruleForm.value); await loadRules() } catch (e) { console.error(e) }
+}
+async function retireRule(id: number, to: string) {
+  try { await http.alarmRuleRetire(id, to); await loadRules() } catch (e) { console.error(e) }
+}
+
 const STATUS = { draft: '草稿', published: '已发布', retired: '已作废' }
 
 async function load() {
@@ -70,6 +84,7 @@ async function load() {
     if (res.ok) alarmConfig.value = JSON.stringify(JSON.parse(await res.text()), null, 2)
   } catch { /* 忽略 */ }
   loadDicts()
+  loadRules()
 }
 
 onMounted(load)
@@ -132,11 +147,36 @@ async function copyGfx(id: number) {
       <p class="muted">FR-CFG-01 画面域：列表/版本/状态；发布经 publish.ps1 生成签名发布包（FR-ENG-02）。</p>
     </div>
 
-    <!-- 报警域（FR-CFG 报警配置只读查看） -->
+    <!-- 报警域（FR-CFG 报警域：规则列表 + 新增 + 作废） -->
     <div v-else-if="tab === 'alarm'">
-      <h4>报警配置（alarm_config.json）</h4>
-      <pre class="json">{{ alarmConfig || '加载中…' }}</pre>
-      <p class="muted">FR-CFG 报警域：编辑在工程模式进行，发布前校验优先级/死区/限值（FR-CFG-06）。</p>
+      <h4>报警规则</h4>
+      <table>
+        <thead><tr><th>ID</th><th>点</th><th>类型</th><th>限值</th><th>延时</th><th>优先级</th><th>责任区</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="r in alarmRules" :key="r.id">
+            <td>{{ r.id }}</td>
+            <td>{{ r.pointId }}</td>
+            <td>{{ r.kind }}</td>
+            <td>{{ r.setpoint ?? r.targetState }}</td>
+            <td>{{ r.onDelayMs }}ms</td>
+            <td>P{{ r.priority }}</td>
+            <td>{{ r.area || '—' }}</td>
+            <td><button @click="retireRule(r.id, r.status === 'active' ? 'retired' : 'active')">{{ r.status === 'active' ? '作废' : '恢复' }}</button></td>
+          </tr>
+          <tr v-if="!alarmRules.length"><td colspan="8" class="muted">无报警规则</td></tr>
+        </tbody>
+      </table>
+      <!-- 新增报警规则 -->
+      <div class="dict-form">
+        <input v-model.number="ruleForm.pointId" type="number" placeholder="点 ID" />
+        <input v-model="ruleForm.kind" placeholder="类型 high/low/highhigh/lowlow" />
+        <input v-model.number="ruleForm.setpoint" type="number" placeholder="限值" />
+        <input v-model.number="ruleForm.onDelayMs" type="number" placeholder="开延时 ms" />
+        <input v-model.number="ruleForm.priority" type="number" placeholder="优先级" />
+        <input v-model="ruleForm.area" placeholder="责任区" />
+        <button @click="saveRule">新增规则</button>
+      </div>
+      <p class="muted">FR-CFG 报警域：完整增删改查 + 作废非物理删除；字段对齐 FR-ALARM-02（优先级/延时/死区/责任区/需确认）。</p>
     </div>
 
     <!-- 点表域（FR-CFG 点表域：列表 + 新增/修改 + 作废） -->

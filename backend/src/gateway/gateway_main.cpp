@@ -413,6 +413,12 @@ public:
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/meta/points/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::alarm_rules, "/alarms/rules", Get);
+  ADD_METHOD_TO(ApiController::alarm_rules, "/api/alarms/rules", Get);
+  ADD_METHOD_TO(ApiController::alarm_rule_save, "/alarms/rules", Post);
+  ADD_METHOD_TO(ApiController::alarm_rule_save, "/api/alarms/rules", Post);
+  ADD_METHOD_TO(ApiController::alarm_rule_retire, "/alarms/rules/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::alarm_rule_retire, "/api/alarms/rules/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::dict_list, "/dict", Get);
   ADD_METHOD_TO(ApiController::dict_list, "/api/dict", Get);
   ADD_METHOD_TO(ApiController::dict_save, "/dict", Post);
@@ -886,6 +892,114 @@ public:
         "INSERT INTO gfx_screen(name, version, screen_json, status) "
         "SELECT name || '_副本', 1, screen_json, 'draft' FROM gfx_screen WHERE id=%llu",
         static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 报警规则列表（FR-CFG 报警域）：查 alarm_rule（含作废，前端筛选）
+  void alarm_rules(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::string body = "{\"rules\":[";
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg,
+          "SELECT id, point_id, kind, setpoint, deadband, on_delay_ms, off_delay_ms, priority, requires_ack, area, target_state, status FROM alarm_rule ORDER BY id");
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          const auto fmt = [&](int c, const char* nul) { return PQgetisnull(res, i, c) ? nul : PQgetvalue(res, i, c); };
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"pointId\":" + std::string(PQgetvalue(res, i, 1)) +
+                  ",\"kind\":\"" + PQgetvalue(res, i, 2) + "\"" +
+                  ",\"setpoint\":" + fmt(3, "null") +
+                  ",\"deadband\":" + fmt(4, "0") +
+                  ",\"onDelayMs\":" + std::string(PQgetvalue(res, i, 5)) +
+                  ",\"offDelayMs\":" + std::string(PQgetvalue(res, i, 6)) +
+                  ",\"priority\":" + std::string(PQgetvalue(res, i, 7)) +
+                  ",\"requiresAck\":" + std::string(PQgetvalue(res, i, 8)) +
+                  ",\"area\":\"" + fmt(9, "") + "\"" +
+                  ",\"targetState\":" + fmt(10, "null") +
+                  ",\"status\":\"" + PQgetvalue(res, i, 11) + "\"}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 报警规则保存（创建/修改，按 id upsert 或新建；FR-CFG 报警域）
+  void alarm_rule_save(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("pointId") || !root.isMember("kind")) {
+      respond(k400BadRequest, "{\"error\":\"pointId/kind required\"}");
+      return;
+    }
+    const uint64_t pid = root["pointId"].asUInt64();
+    const std::string kind = root["kind"].asString();
+    const auto num = [&](const char* k, const char* d) { return root.isMember(k) && root[k].isNumeric() ? std::to_string(root[k].asDouble()) : d; };
+    const std::string area = root.get("area", "").asString();
+    const bool ack = root.get("requiresAck", true).asBool();
+    char sql[600];
+    if (root.isMember("id") && root["id"].asUInt64() > 0) {
+      const uint64_t id = root["id"].asUInt64();
+      std::snprintf(sql, sizeof sql,
+          "UPDATE alarm_rule SET point_id=%llu, kind='%s', setpoint=%s, deadband=%s, on_delay_ms=%s, off_delay_ms=%s, priority=%s, requires_ack=%s, area='%s', target_state=%s WHERE id=%llu",
+          static_cast<unsigned long long>(pid), kind.c_str(), num("setpoint", "0").c_str(), num("deadband", "0").c_str(),
+          num("onDelayMs", "0").c_str(), num("offDelayMs", "0").c_str(), num("priority", "0").c_str(),
+          ack ? "true" : "false", area.c_str(), num("targetState", "0").c_str(), static_cast<unsigned long long>(id));
+    } else {
+      std::snprintf(sql, sizeof sql,
+          "INSERT INTO alarm_rule(point_id, kind, setpoint, deadband, on_delay_ms, off_delay_ms, priority, requires_ack, area, target_state) VALUES (%llu,'%s',%s,%s,%s,%s,%s,%s,'%s',%s)",
+          static_cast<unsigned long long>(pid), kind.c_str(), num("setpoint", "0").c_str(), num("deadband", "0").c_str(),
+          num("onDelayMs", "0").c_str(), num("offDelayMs", "0").c_str(), num("priority", "0").c_str(),
+          ack ? "true" : "false", area.c_str(), num("targetState", "0").c_str());
+    }
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 报警规则作废/恢复（FR-CFG-01）
+  void alarm_rule_retire(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const std::string status = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("status"))
+        ? root["status"].asString() : "retired";
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "UPDATE alarm_rule SET status='%s' WHERE id=%llu",
+        (status == "active" ? "active" : "retired"), static_cast<unsigned long long>(id));
     PGresult* res = PQexec(g_pg, sql);
     if (res) PQclear(res);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),

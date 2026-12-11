@@ -75,3 +75,20 @@ CREATE TABLE IF NOT EXISTS dict (
   created_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE(dict_type, code)
 );
+
+-- 报警规则（FR-CFG 报警域 + FR-ALARM-02：优先级/延时/死区/责任区/需确认）
+CREATE TABLE IF NOT EXISTS alarm_rule (
+  id BIGSERIAL PRIMARY KEY,
+  point_id BIGINT NOT NULL,
+  kind TEXT NOT NULL,            -- high/highhigh/low/lowlow/discrete
+  setpoint DOUBLE PRECISION,     -- 模拟量限值
+  deadband DOUBLE PRECISION DEFAULT 0,
+  on_delay_ms INT DEFAULT 0,     -- 开延时
+  off_delay_ms INT DEFAULT 0,    -- 关延时
+  priority SMALLINT DEFAULT 0,
+  requires_ack BOOLEAN DEFAULT true,
+  area TEXT,                     -- 责任区（SR-03 RBAC）
+  target_state INT,              -- 离散量目标状态
+  status TEXT NOT NULL DEFAULT 'active',  -- active 启用 / retired 作废
+  created_at TIMESTAMPTZ DEFAULT now()
+);
