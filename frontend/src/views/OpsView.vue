@@ -53,6 +53,7 @@ onMounted(refresh)
           <tr><td>活跃报警</td><td>{{ ops.alarmEvents }}</td></tr>
           <tr><td>审计事件</td><td>{{ ops.auditEvents }}</td></tr>
           <tr><td>证书剩余天数</td><td>{{ ops.certDays }} 天</td></tr>
+          <tr><td>时间偏差（FR-TIME-04）</td><td>{{ ops.timeDriftMs }} ms</td></tr>
         </table>
       </div>
 

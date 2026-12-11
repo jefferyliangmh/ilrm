@@ -1179,6 +1179,18 @@ public:
       if (res) PQclear(res);
     }
 
+    // 时间偏差（FR-TIME-04：本机 UTC 与 PostgreSQL 云端 now() 的偏差，毫秒；>1000ms 触发时间质量降级报警）
+    long time_drift_ms = 0;
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg, "SELECT extract(epoch from now())*1000");
+      if (res && PQntuples(res) > 0) {
+        const long pg_ms = static_cast<long>(std::atoll(PQgetvalue(res, 0, 0)));
+        const long local_ms = static_cast<long>(now_ns() / 1'000'000ULL);
+        time_drift_ms = local_ms - pg_ms;
+      }
+      if (res) PQclear(res);
+    }
+
     // 中间件端口探测（服务名 + 端口）
     const struct { const char* name; int port; } svcs[] = {
       {"QuestDB 主库", 9000}, {"QuestDB 备库", 9010}, {"PostgreSQL 主库", 5432},
@@ -1188,6 +1200,7 @@ public:
     std::string body = "{\"gateway\":\"ok\",\"version\":\"" + g_config_version + "\"," +
         "\"maintenance\":" + std::string(g_maintenance ? "true" : "false") +
         ",\"certDays\":" + std::to_string(cert_days) +
+        ",\"timeDriftMs\":" + std::to_string(time_drift_ms) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"auditEvents\":" + std::to_string(g_audit.size()) +

@@ -2,6 +2,10 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-11 SR-02 双向 TLS + 前台修复
+- **SR-02**：cert_gen 客户端证书 CN=ilrm-collector-1（Edge Node ID）；EMQX `verify=verify_peer + fail_if_no_peer_cert=true`；全部 MQTT 客户端（uns-edge/hist-writer/gateway/alarm-engine/backup-edge/opcua/modbus）加 keyStore+privateKey。实测全客户端带证书连接成功，点数 300，测试 244/0。
+- **前台修复**：数字量显示「开/关」（原显示 0/1 被误认无值）；主显示区 flex 扩展吸附页面最低端（main/panel/tbl 高度链）。
+
 ## 2026-12-11 配置域完整 CRUD（画面/点表/报警）
 - **画面域**：`gfx_retire`（作废/恢复）、`gfx_copy`（复制为新草稿）端点 + 前端按钮；实测复制 id=1 → 生成「过程概览_副本」。
 - **点表域**：`point` 表加 status 字段；`meta_point_save`（upsert）、`meta_point_retire` 端点 + 前端编辑面板；实测创建点 5。
