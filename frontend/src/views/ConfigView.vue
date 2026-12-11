@@ -12,17 +12,14 @@ const tab = ref<'gfx' | 'alarm' | 'point'>('gfx')
 const screens = ref<{ id: number; name: string; version: number; status: string }[]>([])
 // 报警配置（/api/config）
 const alarmConfig = ref('')
-// 点表（/api/points）
-const pointCount = ref(0)
+// 工程点表（/api/meta/points）
+const metaPoints = ref<{ id: number; name: string; unit: string; type: string; rawLow: number | null; rawHigh: number | null }[]>([])
 
 const STATUS = { draft: '草稿', published: '已发布', retired: '已作废' }
 
 async function load() {
   try { screens.value = (await http.gfxList()).screens } catch { /* 忽略 */ }
-  try {
-    const r = await http.points()
-    pointCount.value = r.count
-  } catch { /* 忽略 */ }
+  try { metaPoints.value = (await http.metaPoints()).points } catch { /* 忽略 */ }
   try {
     const res = await fetch('/api/config')
     if (res.ok) alarmConfig.value = JSON.stringify(JSON.parse(await res.text()), null, 2)
@@ -76,11 +73,23 @@ function edit(id: number) {
       <p class="muted">FR-CFG 报警域：编辑在工程模式进行，发布前校验优先级/死区/限值（FR-CFG-06）。</p>
     </div>
 
-    <!-- 点表域（FR-CFG 点表概览） -->
+    <!-- 点表域（FR-CFG 点表域：工程点表列表） -->
     <div v-else>
-      <h4>点表</h4>
-      <p>当前实时点 <b>{{ pointCount }}</b> 个（源：/api/points）。</p>
-      <p class="muted">FR-CFG 点表域：完整 CRUD + 导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
+      <h4>工程点表</h4>
+      <table>
+        <thead><tr><th>ID</th><th>名称</th><th>单位</th><th>类型</th><th>量程</th></tr></thead>
+        <tbody>
+          <tr v-for="p in metaPoints" :key="p.id">
+            <td>{{ p.id }}</td>
+            <td>{{ p.name }}</td>
+            <td>{{ p.unit || '—' }}</td>
+            <td>{{ p.type }}</td>
+            <td>{{ p.rawLow }} ~ {{ p.rawHigh }}</td>
+          </tr>
+          <tr v-if="!metaPoints.length"><td colspan="5" class="muted">点表为空（FR-ASSET-05 导入 CSV/JSON 待接）</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">FR-CFG 点表域：列表/量程/单位；完整 CRUD + 导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
     </div>
   </div>
 </template>

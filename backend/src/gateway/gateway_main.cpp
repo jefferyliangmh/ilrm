@@ -399,6 +399,8 @@ public:
   ADD_METHOD_TO(ApiController::gfx_list, "/api/gfx", Get);
   ADD_METHOD_TO(ApiController::gfx_save, "/gfx", Post);
   ADD_METHOD_TO(ApiController::gfx_save, "/api/gfx", Post);
+  ADD_METHOD_TO(ApiController::meta_points, "/meta/points", Get);
+  ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
@@ -722,6 +724,37 @@ public:
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 点表列表（FR-CFG 点表域 + FR-ASSET）：查 meta.point（工程点表，非实时快照）
+  void meta_points(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::string body = "{\"points\":[";
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg,
+          "SELECT id, name, unit, value_type, raw_low, raw_high FROM point ORDER BY id");
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          const auto fmt = [&](int c, const char* nul) { return PQgetisnull(res, i, c) ? nul : PQgetvalue(res, i, c); };
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                  ",\"unit\":\"" + fmt(2, "") + "\"" +
+                  ",\"type\":\"" + PQgetvalue(res, i, 3) + "\"" +
+                  ",\"rawLow\":" + fmt(4, "null") +
+                  ",\"rawHigh\":" + fmt(5, "null") + "}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
   }
 
   // 证书到期检查（FR-SEC-05 运行时触发）：返回剩余天数+级别；到期/即将到期记录审计
