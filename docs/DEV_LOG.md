@@ -1,0 +1,14 @@
+# ILRM 开发日志（Dev Log）
+
+> 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
+
+## 2026-12-11 数据字典（FR-CFG 字典域 + FR-ASSET-03）
+- **后端**：`config/meta_schema.sql` 新增 `dict` 表（dict_type/code/name/extra/status，作废非物理删除）；`gateway_main.cpp` 新增 `/api/dict`（GET 列表按 type 过滤）、`/api/dict`（POST upsert）、`/api/dict/{id}/retire`（POST 作废/恢复）。
+- **种子数据**：`scripts/seed_dict.sql` 导入 32 项（单位 UCUM、责任区、报警类型、图元类型、采集模式、死区类型）。
+- **前端**：`ConfigView.vue` 新增「字典」tab（类型切换 + 列表 + 新增表单 + 作废/恢复）；`http.ts` 加 dictList/dictSave/dictRetire。
+- **测试**：后端 CRUD 实测通过（空→创建→列表 33 项→作废 retired→恢复 active）；前端构建通过。
+- **对齐**：FR-CFG-01（字典域列表/创建/修改/作废）、FR-ASSET-03（UCUM 映射 extra 字段）。
+
+## 2026-12-11 组态统一 X6 + 前端链路修复（本轮早段）
+- PixiJS 移除，组态编辑/运行/同屏统一 AntV X6（主包插件 Snapline/History/Keyboard/Selection/Clipboard）。
+- 修复：SPA 404（精确 fallback）、WS 无数据（binaryType=arraybuffer）、数据全 0（oneof 字段名取值）、网关缓存旧 index.html。

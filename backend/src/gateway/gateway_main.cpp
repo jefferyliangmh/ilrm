@@ -401,6 +401,10 @@ public:
   ADD_METHOD_TO(ApiController::gfx_save, "/api/gfx", Post);
   ADD_METHOD_TO(ApiController::gfx_publish, "/gfx/{id}/publish", Post);
   ADD_METHOD_TO(ApiController::gfx_publish, "/api/gfx/{id}/publish", Post);
+  ADD_METHOD_TO(ApiController::gfx_retire, "/gfx/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::gfx_retire, "/api/gfx/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::gfx_copy, "/gfx/{id}/copy", Post);
+  ADD_METHOD_TO(ApiController::gfx_copy, "/api/gfx/{id}/copy", Post);
   ADD_METHOD_TO(ApiController::gfx_published, "/gfx/published", Get);
   ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/meta/points", Get);
@@ -773,6 +777,54 @@ public:
     if (res && PQntuples(res) > 0) respond(k200OK, PQgetvalue(res, 0, 0));
     else respond(k200OK, "{\"cells\":[]}");
     if (res) PQclear(res);
+  }
+
+  // 画面作废/恢复（FR-CFG-01 作废非物理删除，可恢复）
+  void gfx_retire(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const std::string status = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("status"))
+        ? root["status"].asString() : "retired";
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "UPDATE gfx_screen SET status='%s', updated_at=now() WHERE id=%llu",
+        (status == "active" ? "draft" : "retired"), static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 画面复制（FR-CFG-05 复制配置骨架 + 复制画面为新草稿）
+  void gfx_copy(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    char sql[256];
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO gfx_screen(name, version, screen_json, status) "
+        "SELECT name || '_副本', 1, screen_json, 'draft' FROM gfx_screen WHERE id=%llu",
+        static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
   }
 
   // SPA fallback：仅「已知前端路由」（无扩展名、非 /api /assets /realtime.proto）回落 index.html

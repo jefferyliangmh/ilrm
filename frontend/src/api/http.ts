@@ -98,6 +98,14 @@ export const http = {
     const res = await fetch(`${BASE}/gfx/${id}/publish`, { method: 'POST' })
     if (!res.ok) throw new Error(`gfx publish -> ${res.status}`)
   },
+  gfxRetire: async (id: number, status: string) => {
+    const res = await fetch(`${BASE}/gfx/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+    if (!res.ok) throw new Error(`gfx retire -> ${res.status}`)
+  },
+  gfxCopy: async (id: number) => {
+    const res = await fetch(`${BASE}/gfx/${id}/copy`, { method: 'POST' })
+    if (!res.ok) throw new Error(`gfx copy -> ${res.status}`)
+  },
   gfxPublished: () => getJson<{ cells?: unknown[] }>('/gfx/published'),
   ack: async (id: number) => {
     const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST', headers: authHeader() })

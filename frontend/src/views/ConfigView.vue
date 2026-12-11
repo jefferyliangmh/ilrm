@@ -71,6 +71,14 @@ function edit(id: number) {
 async function publish(id: number) {
   try { await http.gfxPublish(id); await load() } catch (e) { console.error(e) }
 }
+// 作废/恢复画面（FR-CFG-01 作废非物理删除）
+async function retireGfx(id: number, to: string) {
+  try { await http.gfxRetire(id, to); await load() } catch (e) { console.error(e) }
+}
+// 复制画面为新草稿（FR-CFG-05）
+async function copyGfx(id: number) {
+  try { await http.gfxCopy(id); await load() } catch (e) { console.error(e) }
+}
 </script>
 
 <template>
@@ -98,6 +106,9 @@ async function publish(id: number) {
             <td>
               <button @click="edit(s.id)">编辑</button>
               <button v-if="s.status === 'draft'" @click="publish(s.id)">发布</button>
+              <button @click="copyGfx(s.id)">复制</button>
+              <button v-if="s.status !== 'retired'" @click="retireGfx(s.id, 'retired')">作废</button>
+              <button v-else @click="retireGfx(s.id, 'active')">恢复</button>
             </td>
           </tr>
           <tr v-if="!screens.length"><td colspan="5" class="muted">暂无画面，前往「编辑器」新建</td></tr>
