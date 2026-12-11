@@ -227,6 +227,17 @@ bool port_open(const char* host, int port) {
 #endif
 }
 
+// 磁盘剩余（GB）（FR-OPS-10 容量预测输入：D 盘安装盘可用空间）
+double disk_free_gb() {
+#ifdef _WIN32
+  ULARGE_INTEGER free{}, total{}, totalFree{};
+  if (GetDiskFreeSpaceExA("D:\\", &free, &total, &totalFree)) {
+    return static_cast<double>(free.QuadPart) / (1024.0 * 1024 * 1024);
+  }
+#endif
+  return -1;
+}
+
 // OpenTelemetry OTLP 指标导出（FR-OBS-02）：初始化 MeterProvider + OTLP HTTP exporter。
 // collector 不可达时直接跳过（否则周期导出的 HTTP 连接会阻塞主链路导致卡死）。
 void init_otlp() {
@@ -285,6 +296,51 @@ void questdb_query(const std::string& sql, std::function<void(bool, const Json::
 // ---- WebSocket 客户端集合（广播）----
 std::mutex g_ws_mu;
 std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
+
+// 广播发送队列（生产者：MQTT 回调；消费者：独立发送线程）。有界队列，满则丢弃旧帧（实时值允许丢帧）。
+struct BcastItem {
+  std::string data;
+  WebSocketConnectionPtr ws;
+};
+std::mutex g_bcast_mu;
+std::deque<BcastItem> g_bcast_q;
+std::condition_variable g_bcast_cv;
+std::atomic<bool> g_bcast_stop{false};
+
+void bcast_thread_fn() {
+  while (!g_bcast_stop.load()) {
+    BcastItem item;
+    {
+      std::unique_lock<std::mutex> lk(g_bcast_mu);
+      g_bcast_cv.wait(lk, [] { return g_bcast_stop.load() || !g_bcast_q.empty(); });
+      if (g_bcast_q.empty()) { if (g_bcast_stop.load()) break; continue; }
+      item = std::move(g_bcast_q.front());
+      g_bcast_q.pop_front();
+    }
+    try {
+      if (item.ws && item.ws->connected()) {
+        item.ws->send(item.data.data(), item.data.size(), WebSocketMessageType::Binary);
+      }
+    } catch (...) { /* 发送异常忽略，不阻塞 */ }
+  }
+}
+
+void bcast_push(const std::string& bin) {
+  std::vector<WebSocketConnectionPtr> targets;
+  {
+    std::lock_guard<std::mutex> lk(g_ws_mu);
+    targets.assign(g_ws_clients.begin(), g_ws_clients.end());
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_bcast_mu);
+    for (const auto& ws : targets) {
+      if (!ws) continue;
+      if (g_bcast_q.size() >= 1000) break;  // 有界：积压超过 1000 丢弃（丢帧保活）
+      g_bcast_q.push_back(BcastItem{bin, ws});
+    }
+  }
+  g_bcast_cv.notify_all();
+}
 
 // ---- JSON 序列化（与前端 types.ts 对齐：camelCase）----
 // ---- Protobuf 二进制帧（FR-RT-02）：Sample → ilrm::rt::Sample，快照/增量 → Frame 序列化 ----
@@ -373,9 +429,10 @@ void mqtt_thread_fn() {
     if (rc != MQTTCLIENT_SUCCESS || !msg) continue;
 
     Payload p;
+    // [诊断二分 B] decode + g_snapshot.put，禁用 make_frame/广播，定位卡死在 put/序列化/广播哪一环
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
       const uint64_t ingress = now_ns();
-      std::vector<Sample> batch;   // 本批样本（构建 Delta 二进制帧）
+      std::vector<Sample> batch;   // 本批样本（构建 Delta 帧）
       for (const auto& m : p.metrics) {
         const uint64_t pid = point_id_of(m.name);
         if (pid == 0) continue;
@@ -397,23 +454,7 @@ void mqtt_thread_fn() {
       }
       // 广播增量（FR-RT-02 二进制 Protobuf 帧：Frame{DELTA, payload=Delta 序列化}）
       const std::string bin = make_frame(ilrm::rt::Frame::DELTA, batch).SerializeAsString();
-      // 复制客户端列表后释放锁；异步 queueInLoop + connected 检查发送，避免同步 send 阻塞 event loop 死锁
-      std::vector<WebSocketConnectionPtr> targets;
-      {
-        std::lock_guard<std::mutex> lk(g_ws_mu);
-        targets.assign(g_ws_clients.begin(), g_ws_clients.end());
-      }
-      for (const auto& ws : targets) {
-        if (!ws) continue;
-        auto data = std::make_shared<std::string>(bin);
-        drogon::app().getLoop()->queueInLoop([ws, data]() {
-          try {
-            if (ws->connected()) {
-              ws->send(data->data(), data->size(), WebSocketMessageType::Binary);
-            }
-          } catch (...) { /* 发送异常忽略 */ }
-        });
-      }
+      bcast_push(bin);   // 入广播队列，独立发送线程消费，避免阻塞 MQTT/event loop
     }
     MQTTClient_freeMessage(&msg);
     MQTTClient_free(t);
@@ -1249,6 +1290,7 @@ public:
         "\"maintenance\":" + std::string(g_maintenance ? "true" : "false") +
         ",\"certDays\":" + std::to_string(cert_days) +
         ",\"timeDriftMs\":" + std::to_string(time_drift_ms) +
+        ",\"diskFreeGB\":" + std::to_string(static_cast<int>(disk_free_gb())) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"auditEvents\":" + std::to_string(g_audit.size()) +
@@ -1417,6 +1459,9 @@ int main() {
   // 启动 MQTT 订阅线程（生产后端数据源）
   std::thread mqtt(mqtt_thread_fn);
   mqtt.detach();
+  // 启动广播发送线程（消费广播队列，独立于 MQTT/event loop）
+  std::thread bcast(bcast_thread_fn);
+  bcast.detach();
 
   // 加载 OIDC JWKS（Keycloak 公钥，用于 JWT 签名验证，FR-SEC-02）
   {

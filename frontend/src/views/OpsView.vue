@@ -63,6 +63,7 @@ onMounted(() => { refresh(); loadLogs() })
           <tr><td>审计事件</td><td>{{ ops.auditEvents }}</td></tr>
           <tr><td>证书剩余天数</td><td>{{ ops.certDays }} 天</td></tr>
           <tr><td>时间偏差（FR-TIME-04）</td><td>{{ ops.timeDriftMs }} ms</td></tr>
+          <tr><td>磁盘剩余（FR-OPS-10）</td><td>{{ ops.diskFreeGB >= 0 ? ops.diskFreeGB + ' GB' : '—' }}</td></tr>
         </table>
       </div>
 

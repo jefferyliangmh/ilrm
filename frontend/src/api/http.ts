@@ -33,6 +33,7 @@ export interface OpsResponse {
   maintenance: boolean
   certDays: number
   timeDriftMs: number
+  diskFreeGB: number
   points: number
   wsClients: number
   auditEvents: number
