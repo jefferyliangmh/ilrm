@@ -27,6 +27,7 @@ public:
     uint64_t off_delay_ns = 0;   // 关延时
   };
 
+  LimitDetector() noexcept = default;
   explicit LimitDetector(Config cfg) noexcept : cfg_(cfg) {}
 
   // 每次样本更新：返回应投递给状态机的事件（Activate / ReturnNormal），无事件返回空。

@@ -142,6 +142,34 @@ uint64_t cert_not_after_ns(const std::string& path) {
   return ns;
 }
 
+// 同步 TCP 端口探测（运维台服务状态；超时 300ms）
+bool port_open(const char* host, int port) {
+#ifdef _WIN32
+  SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s == INVALID_SOCKET) return false;
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(static_cast<u_short>(port));
+  inet_pton(AF_INET, host, &sa.sin_addr);
+  u_long nb = 1;
+  ioctlsocket(s, FIONBIO, &nb);
+  const int rc = connect(s, reinterpret_cast<sockaddr*>(&sa), sizeof(sa));
+  bool up = false;
+  if (rc == 0) {
+    up = true;
+  } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+    fd_set w;
+    FD_ZERO(&w); FD_SET(s, &w);
+    timeval tv{0, 300000};
+    if (select(0, nullptr, &w, nullptr, &tv) > 0) up = true;
+  }
+  closesocket(s);
+  return up;
+#else
+  return false;
+#endif
+}
+
 // 同步式 QuestDB /exec 查询（回调返回解析后的 JSON root）
 void questdb_query(const std::string& sql, std::function<void(bool, const Json::Value&)> cb) {
   auto client = HttpClient::newHttpClient("http://127.0.0.1:9000");

@@ -49,6 +49,19 @@ if(ILRM_BUILD_HIST_WRITER)
   endif()
 endif()
 
+# ---- 报警引擎（FR-ALARM 运行时流水线：订阅 NDATA → 检测 → 状态机 → PostgreSQL）----
+if(ILRM_BUILD_HIST_WRITER)
+  find_package(eclipse-paho-mqtt-c CONFIG)
+  find_package(PostgreSQL)
+  find_package(JsonCpp CONFIG)
+  if(eclipse-paho-mqtt-c_FOUND AND PostgreSQL_FOUND AND JsonCpp_FOUND)
+    add_executable(ilrm_alarm_engine src/alarm_engine/alarm_engine_main.cpp)
+    target_link_libraries(ilrm_alarm_engine PRIVATE ilrm_core eclipse-paho-mqtt-c::paho-mqtt3cs PostgreSQL::PostgreSQL JsonCpp::JsonCpp)
+  else()
+    message(STATUS "paho-mqtt/PostgreSQL/JsonCpp 未找到，跳过 ilrm_alarm_engine")
+  endif()
+endif()
+
 # ---- Sparkplug 边缘节点（paho-mqtt，阶段 2 厂级总线）----
 if(ILRM_BUILD_UNS_EDGE)
   find_package(eclipse-paho-mqtt-c CONFIG)
