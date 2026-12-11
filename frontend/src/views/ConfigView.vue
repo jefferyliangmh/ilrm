@@ -46,6 +46,20 @@ async function retireDict(id: number, to: string) {
   try { await http.dictRetire(id, to); await loadDicts() } catch (e) { console.error(e) }
 }
 
+// 点表新增/修改（FR-CFG 点表域）
+const pointForm = ref({ id: 0, name: '', unit: '', value_type: 'double', raw_low: 0, raw_high: 100 })
+async function savePoint() {
+  if (!pointForm.value.id || !pointForm.value.name) return
+  try {
+    await http.metaPointSave({ id: pointForm.value.id, name: pointForm.value.name, unit: pointForm.value.unit, value_type: pointForm.value.value_type, raw_low: pointForm.value.raw_low, raw_high: pointForm.value.raw_high })
+    pointForm.value = { id: 0, name: '', unit: '', value_type: 'double', raw_low: 0, raw_high: 100 }
+    await load()
+  } catch (e) { console.error(e) }
+}
+async function retirePoint(id: number, to: string) {
+  try { await http.metaPointRetire(id, to); await load() } catch (e) { console.error(e) }
+}
+
 const STATUS = { draft: '草稿', published: '已发布', retired: '已作废' }
 
 async function load() {
@@ -125,11 +139,11 @@ async function copyGfx(id: number) {
       <p class="muted">FR-CFG 报警域：编辑在工程模式进行，发布前校验优先级/死区/限值（FR-CFG-06）。</p>
     </div>
 
-    <!-- 点表域（FR-CFG 点表域：工程点表列表） -->
+    <!-- 点表域（FR-CFG 点表域：列表 + 新增/修改 + 作废） -->
     <div v-else-if="tab === 'point'">
       <h4>工程点表</h4>
       <table>
-        <thead><tr><th>ID</th><th>名称</th><th>单位</th><th>类型</th><th>量程</th></tr></thead>
+        <thead><tr><th>ID</th><th>名称</th><th>单位</th><th>类型</th><th>量程</th><th></th></tr></thead>
         <tbody>
           <tr v-for="p in metaPoints" :key="p.id">
             <td>{{ p.id }}</td>
@@ -137,11 +151,22 @@ async function copyGfx(id: number) {
             <td>{{ p.unit || '—' }}</td>
             <td>{{ p.type }}</td>
             <td>{{ p.rawLow }} ~ {{ p.rawHigh }}</td>
+            <td><button @click="retirePoint(p.id, 'retired')">作废</button></td>
           </tr>
-          <tr v-if="!metaPoints.length"><td colspan="5" class="muted">点表为空（FR-ASSET-05 导入 CSV/JSON 待接）</td></tr>
+          <tr v-if="!metaPoints.length"><td colspan="6" class="muted">点表为空</td></tr>
         </tbody>
       </table>
-      <p class="muted">FR-CFG 点表域：列表/量程/单位；完整 CRUD + 导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
+      <!-- 新增/修改点（FR-CFG 点表编辑面板） -->
+      <div class="dict-form">
+        <input v-model.number="pointForm.id" type="number" placeholder="点 ID" />
+        <input v-model="pointForm.name" placeholder="名称" />
+        <input v-model="pointForm.unit" placeholder="单位" />
+        <input v-model="pointForm.value_type" placeholder="类型 double/bool" />
+        <input v-model.number="pointForm.raw_low" type="number" placeholder="量程下限" />
+        <input v-model.number="pointForm.raw_high" type="number" placeholder="量程上限" />
+        <button @click="savePoint">保存点</button>
+      </div>
+      <p class="muted">FR-CFG 点表域：列表/新增/修改/作废；导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
     </div>
 
     <!-- 数据字典域（FR-CFG 字典域：类型 + 列表 + 新增/编辑 + 作废/恢复） -->

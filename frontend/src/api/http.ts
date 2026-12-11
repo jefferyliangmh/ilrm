@@ -77,6 +77,14 @@ export const http = {
   audit: (token: string) => getJsonAuth<{ audit: AuditEvent[] }>('/audit', token),
   gfxList: () => getJson<{ screens: { id: number; name: string; version: number; status: string }[] }>('/gfx'),
   metaPoints: () => getJson<{ points: { id: number; name: string; unit: string; type: string; rawLow: number | null; rawHigh: number | null }[] }>('/meta/points'),
+  metaPointSave: async (p: { id: number; name: string; unit: string; value_type: string; raw_low: number | null; raw_high: number | null }) => {
+    const res = await fetch(`${BASE}/meta/points`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) })
+    if (!res.ok) throw new Error(`point save -> ${res.status}`)
+  },
+  metaPointRetire: async (id: number, status: string) => {
+    const res = await fetch(`${BASE}/meta/points/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+    if (!res.ok) throw new Error(`point retire -> ${res.status}`)
+  },
   dictList: (type: string) => getJson<{ dicts: { id: number; type: string; code: string; name: string; extra: string; status: string }[] }>(`/dict?type=${type}`),
   dictSave: async (type: string, code: string, name: string, extra: string) => {
     const res = await fetch(`${BASE}/dict`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, code, name, extra }) })

@@ -409,6 +409,10 @@ public:
   ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
+  ADD_METHOD_TO(ApiController::meta_point_save, "/meta/points", Post);
+  ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
+  ADD_METHOD_TO(ApiController::meta_point_retire, "/meta/points/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::dict_list, "/dict", Get);
   ADD_METHOD_TO(ApiController::dict_list, "/api/dict", Get);
   ADD_METHOD_TO(ApiController::dict_save, "/dict", Post);
@@ -798,6 +802,68 @@ public:
     char sql[128];
     std::snprintf(sql, sizeof sql, "UPDATE gfx_screen SET status='%s', updated_at=now() WHERE id=%llu",
         (status == "active" ? "draft" : "retired"), static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 点表保存（创建/修改，按 id upsert；FR-CFG 点表域 + FR-ASSET-02）
+  void meta_point_save(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("id") || !root.isMember("name") || !root.isMember("value_type")) {
+      respond(k400BadRequest, "{\"error\":\"id/name/value_type required\"}");
+      return;
+    }
+    const uint64_t pid = root["id"].asUInt64();
+    const std::string name = root["name"].asString();
+    const std::string unit = root.get("unit", "").asString();
+    const std::string vtype = root["value_type"].asString();
+    const auto num = [&](const char* k) { return root.isMember(k) && root[k].isNumeric() ? std::to_string(root[k].asDouble()) : "NULL"; };
+    char sql[512];
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO point(id, name, unit, value_type, raw_low, raw_high) VALUES (%llu,'%s','%s','%s',%s,%s) "
+        "ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit, value_type=EXCLUDED.value_type, raw_low=EXCLUDED.raw_low, raw_high=EXCLUDED.raw_high",
+        static_cast<unsigned long long>(pid), name.c_str(), unit.c_str(), vtype.c_str(),
+        num("raw_low").c_str(), num("raw_high").c_str());
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 点表作废/恢复（FR-CFG-01 作废非物理删除）
+  void meta_point_retire(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const std::string status = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("status"))
+        ? root["status"].asString() : "retired";
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "UPDATE point SET status='%s' WHERE id=%llu",
+        (status == "active" ? "active" : "retired"), static_cast<unsigned long long>(id));
     PGresult* res = PQexec(g_pg, sql);
     if (res) PQclear(res);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
