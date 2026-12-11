@@ -85,6 +85,7 @@ export class RealtimeClient {
 
   private open() {
     this.ws = new WebSocket(this.url)
+    this.ws.binaryType = 'arraybuffer'  // 关键：二进制帧按 ArrayBuffer 接收（否则是 Blob 无法解码）
     this.ws.onopen = () => {
       this.retry = 0
       this.onConnChange(true)

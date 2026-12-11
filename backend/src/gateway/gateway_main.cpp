@@ -409,6 +409,8 @@ public:
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
   ADD_METHOD_TO(ApiController::ops, "/api/ops", Get);
+  // SPA fallback：精确匹配前端路由（无扩展名），静态资源（/assets、.proto 等）不受影响
+  ADD_METHOD_VIA_REGEX(ApiController::spa_fallback, "^(?:/realtime|/trend|/gfx|/workspace|/alarms|/gfx-editor|/config|/audit|/health|/ops)?$", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -765,6 +767,12 @@ public:
     if (res && PQntuples(res) > 0) respond(k200OK, PQgetvalue(res, 0, 0));
     else respond(k200OK, "{\"cells\":[]}");
     if (res) PQclear(res);
+  }
+
+  // SPA fallback：仅「已知前端路由」（无扩展名、非 /api /assets /realtime.proto）回落 index.html
+  void spa_fallback(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newFileResponse("D:/RW/ilrm/frontend/dist/index.html");
+    cb(r);
   }
 
   // 点表列表（FR-CFG 点表域 + FR-ASSET）：查 meta.point（工程点表，非实时快照）
