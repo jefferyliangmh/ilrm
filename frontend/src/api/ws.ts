@@ -10,10 +10,30 @@ let rt: { Frame: protobuf.Type; Snapshot: protobuf.Type; Delta: protobuf.Type } 
 
 const QUALITY = ['BAD', 'UNCERTAIN', 'GOOD'] // ilrm.rt.Quality 枚举：0=BAD 1=UNCERTAIN 2=GOOD
 
-// 异步加载 realtime.proto（public 目录），完成后才允许连接
+// 内联 proto 定义（避免依赖后端静态文件 MIME；与 proto/realtime.proto 同步）
+const PROTO = `
+syntax = "proto3";
+package ilrm.rt;
+enum Quality { Q_BAD = 0; Q_UNCERTAIN = 1; Q_GOOD = 2; }
+message Sample {
+  uint64 point_id = 1; uint64 ingress_ts_ns = 2; uint64 source_ts_ns = 3;
+  Quality quality = 4; uint32 status_code = 5; uint64 sequence = 6;
+  oneof value { bool bool_value = 7; int64 int_value = 8; double double_value = 9; int32 enum_value = 10; }
+}
+message Snapshot { repeated Sample samples = 1; uint64 snap_version = 2; }
+message Delta { repeated Sample samples = 1; }
+message Frame {
+  enum Kind { SNAPSHOT = 0; DELTA = 1; HEARTBEAT = 2; SUBACK = 3; ERROR = 4; }
+  Kind kind = 1; uint64 ts_ns = 2; bytes payload = 3; string error_reason = 4;
+}
+message SubscribeRequest { repeated uint64 point_ids = 1; uint32 max_points = 2; }
+message SubscribeAck { bool ok = 1; uint32 accepted = 2; string reject_reason = 3; }
+`
+
+// 解析内联 proto 定义（同步，不依赖网络），完成后才允许连接
 async function loadProto(): Promise<void> {
   if (rt) return
-  const root = await protobuf.load('/realtime.proto')
+  const root = protobuf.parse(PROTO).root
   rt = {
     Frame: root.lookupType('ilrm.rt.Frame'),
     Snapshot: root.lookupType('ilrm.rt.Snapshot'),
