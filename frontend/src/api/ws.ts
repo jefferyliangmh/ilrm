@@ -56,7 +56,8 @@ function decodeFrame(data: ArrayBuffer): { kind: string; samples: Sample[] } {
     quality: (QUALITY[s.quality as number] || 'BAD') as Sample['quality'],  // 0=BAD 1=UNCERTAIN 2=GOOD
     statusCode: Number(s.statusCode || 0),
     sequence: Number(s.sequence),
-    value: (s.boolValue ?? s.intValue ?? s.doubleValue ?? s.enumValue) as number | boolean,
+    // oneof：s.value 是实际设置的字段名（doubleValue/boolValue/intValue/enumValue），据此取真实值
+    value: (s.value ? s[s.value] : undefined) as number | boolean | undefined,
   }))
   return { kind, samples }
 }
