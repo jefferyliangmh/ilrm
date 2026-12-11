@@ -151,7 +151,7 @@ int main() {
   if (MQTTClient_subscribe(client, topic.c_str(), 0) != MQTTCLIENT_SUCCESS) return 4;
   std::fprintf(stderr, "[alarm-engine] 订阅 %s，运行中\n", topic.c_str());
 
-  // 4. 检测循环
+  // 4. 检测循环：接收 Sparkplug NDATA → 对每个模拟量样本跑越限检测 → 状态机迁移 → 报警事件落 PG
   while (!g_stop) {
     char* t = nullptr;
     int tlen = 0;
@@ -160,20 +160,26 @@ int main() {
 
     Payload p;
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
+      // 样本源时间（纳秒）：优先用 Sparkplug 消息时间戳，缺省回退到当前时间（FR-TIME-02 源时间语义）
       const uint64_t ts_ns = (p.timestamp ? p.timestamp : now_ns() / 1'000'000ULL) * 1'000'000ULL;
       for (const auto& m : p.metrics) {
         const uint64_t pid = sim::point_id_of(m.name);
+        // 只处理模拟量；离散量/偏差/变化率/质量检测后续扩展（FR-ALARM-01 完整检测类型）
         if (pid == 0 || m.kind != Metric::Kind::Double) continue;
 
+        // 遍历该点的所有报警规则（high/highhigh/low/lowlow），每条规则独立检测 + 独立状态机
         for (const auto& r : rules) {
           if (r.point_id != pid || r.kind == "discrete") continue;
           Runtime& run = rt[std::to_string(pid) + ":" + r.kind];
+          // 越限检测器（开/关延时 + 死区回差）：返回 Activate/ReturnNormal 事件，无事件则空
           const std::optional<Event> ev = run.detector.update(m.double_value, ts_ns);
           if (!ev) continue;
           const bool active = run.detector.active();
           const Record old = run.record;
+          // ISA-18.2 状态机迁移（纯逻辑 step），时间由样本源时间注入（SRS 17.2）
           run.record = step(run.record, *ev, active);
           if (run.record.state == old.state) continue;
+          // 进入活跃态时记录源时间作为幂等键（FR-ALARM-07：point_id+kind+occurred_at_ns）
           if (run.record.state == State::Unack) run.occurred_at_ns = ts_ns;
           pg_insert_event(r, run.occurred_at_ns, run.record.state);
           std::fprintf(stderr, "[alarm-engine] 点 %llu %s -> %s\n",

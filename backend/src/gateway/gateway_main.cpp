@@ -94,6 +94,38 @@ void pg_audit(const ilrm::audit::AuditEvent& e) {
   if (res) PQclear(res);
 }
 
+// 报警事件日志查询 helper（id → point_id/kind/occurred_at_ns/priority），供 ack/shelve 用
+bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_ns, int& prio) {
+  if (!g_pg) return false;
+  char sql[128];
+  std::snprintf(sql, sizeof sql,
+      "SELECT point_id, kind, occurred_at_ns, priority FROM alarm_event WHERE id = %llu",
+      static_cast<unsigned long long>(id));
+  PGresult* res = PQexec(g_pg, sql);
+  bool ok = false;
+  if (res && PQntuples(res) > 0) {
+    pid = std::stoull(PQgetvalue(res, 0, 0));
+    kind = PQgetvalue(res, 0, 1);
+    occ_ns = std::stoull(PQgetvalue(res, 0, 2));
+    prio = std::atoi(PQgetvalue(res, 0, 3));
+    ok = true;
+  }
+  if (res) PQclear(res);
+  return ok;
+}
+
+// 报警状态迁移：INSERT 一条事件日志（append-only，FR-ALARM-07 幂等键 = point_id+kind+occurred_at_ns）
+void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state) {
+  if (!g_pg) return;
+  char sql[256];
+  std::snprintf(sql, sizeof sql,
+      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state) VALUES (%llu, '%s', %d, %llu, '%s')",
+      static_cast<unsigned long long>(pid), kind.c_str(), prio,
+      static_cast<unsigned long long>(occ_ns), state);
+  PGresult* res = PQexec(g_pg, sql);
+  if (res) PQclear(res);
+}
+
 // ---- JWT 验证器（OIDC 资源服务器，FR-SEC-02/03）----
 ilrm::security::JwtVerifier g_jwt;
 bool g_jwt_ready = false;
@@ -306,6 +338,10 @@ public:
   ADD_METHOD_TO(ApiController::points, "/api/points", Get);
   ADD_METHOD_TO(ApiController::alarms, "/alarms", Get);
   ADD_METHOD_TO(ApiController::alarms, "/api/alarms", Get);
+  ADD_METHOD_TO(ApiController::alarm_ack, "/alarms/{id}/ack", Post);
+  ADD_METHOD_TO(ApiController::alarm_ack, "/api/alarms/{id}/ack", Post);
+  ADD_METHOD_TO(ApiController::alarm_shelve, "/alarms/{id}/shelve", Post);
+  ADD_METHOD_TO(ApiController::alarm_shelve, "/api/alarms/{id}/shelve", Post);
   ADD_METHOD_TO(ApiController::history, "/history", Get);
   ADD_METHOD_TO(ApiController::history, "/api/history", Get);
   ADD_METHOD_TO(ApiController::audit_list, "/audit", Get);
@@ -355,11 +391,80 @@ public:
   }
 
   void alarms(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    // 返回当前活跃报警（FR-ALARM-06 报警列表数据源）：
+    // 用 DISTINCT ON (point_id, kind) 取每个「点×报警类型」的最新一条事件日志，
+    // 再过滤仍处于活跃态的状态（UNACK/ACKED/SHELVED/RTNUN），已恢复/正常的不在此列。
+    std::string body = "{\"alarms\":[";
+    if (g_pg) {
+      // 列序固定：0=id, 1=point_id, 2=kind, 3=priority, 4=state, 5=occurred_at_ns
+      const char* sql =
+          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns "
+          "FROM alarm_event ORDER BY point_id, kind, id DESC";
+      PGresult* res = PQexec(g_pg, sql);
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          const char* state = PQgetvalue(res, i, 4);
+          const std::string st(state);
+          // 活跃态过滤：只保留需操作员关注的报警，已闭环（Normal）不返回
+          if (st != "UNACK" && st != "ACKED" && st != "SHELVED" && st != "RTNUN") continue;
+          if (!first) body += ",";
+          first = false;
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"pointId\":" + std::string(PQgetvalue(res, i, 1)) +
+                  ",\"kind\":\"" + std::string(PQgetvalue(res, i, 2)) + "\"" +
+                  ",\"priority\":" + std::string(PQgetvalue(res, i, 3)) +
+                  ",\"state\":\"" + state + "\"" +
+                  ",\"occurredAtNs\":" + std::string(PQgetvalue(res, i, 5)) + "}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
     auto r = HttpResponse::newHttpResponse();
     r->setStatusCode(k200OK);
     r->setContentTypeCode(CT_APPLICATION_JSON);
-    r->setBody("{\"alarms\":[]}"); // 生产从 PostgreSQL alarm_event 查询
+    r->setBody(body);
     cb(r);
+  }
+
+  // 报警确认（POST /alarms/{id}/ack）：状态迁移 ACKED + 审计（FR-ALARM、SR-05）
+  void alarm_ack(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    Json::Value claims;
+    if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
+    uint64_t pid = 0, occ_ns = 0; std::string kind; int prio = 0;
+    if (!alarm_lookup(id, pid, kind, occ_ns, prio)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    alarm_insert_state(pid, kind, occ_ns, prio, "ACKED");
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 报警搁置（POST /alarms/{id}/shelve）：状态迁移 SHELVED + 审计
+  void alarm_shelve(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    Json::Value claims;
+    if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
+    uint64_t pid = 0, occ_ns = 0; std::string kind; int prio = 0;
+    if (!alarm_lookup(id, pid, kind, occ_ns, prio)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED");
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
   }
 
   // 审计日志查询（FR-SEC-01）：返回最近 100 条
