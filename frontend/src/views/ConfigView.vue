@@ -34,6 +34,11 @@ const bindingWarning = computed(() => screens.value.length === 0 ? '尚未有画
 function edit(id: number) {
   router.push({ path: '/gfx-editor', query: { id } })
 }
+
+// 发布画面（FR-ENG-05：后台编辑 → 发布 → 前台生效）
+async function publish(id: number) {
+  try { await http.gfxPublish(id); await load() } catch (e) { console.error(e) }
+}
 </script>
 
 <template>
@@ -57,9 +62,12 @@ function edit(id: number) {
             <td>{{ s.name }}</td>
             <td>v{{ s.version }}</td>
             <td>{{ STATUS[s.status as keyof typeof STATUS] || s.status }}</td>
-            <td><button @click="edit(s.id)">编辑</button></td>
+            <td>
+              <button @click="edit(s.id)">编辑</button>
+              <button v-if="s.status === 'draft'" @click="publish(s.id)">发布</button>
+            </td>
           </tr>
-          <tr v-if="!screens.length"><td colspan="5" class="muted">暂无画面，前往「组态编辑器」新建</td></tr>
+          <tr v-if="!screens.length"><td colspan="5" class="muted">暂无画面，前往「编辑器」新建</td></tr>
         </tbody>
       </table>
       <p v-if="bindingWarning" class="muted">{{ bindingWarning }}</p>

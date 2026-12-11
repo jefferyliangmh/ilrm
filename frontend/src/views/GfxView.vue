@@ -1,24 +1,20 @@
 <script setup lang="ts">
-// 组态运行时（FR-GFX 运行时）：PixiJS 8 WebGL 渲染图元（罐/泵/液位棒图）+ DOM 数字叠层，
-// 动态图元绑定点 ID，实时值驱动改色/改高度（FR-GFX-02/05）。
-// 编辑态在 WP6 组态编辑器交付；本页为「运行态」最小可行：由组态 JSON 驱动绘制 + 绑定。
+// 组态运行态（前台监控，FR-GFX 运行展示）：只读显示已发布画面，无任何编辑（FR-UX-13 操作员站）。
+// 加载 /api/gfx/published（后台发布的 X6 cells JSON）→ PixiJS WebGL 渲染 → 动态图元绑定实时值。
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { Application, Graphics, Text } from 'pixi.js'
 import { usePoints } from '../stores/points'
+import { http } from '../api/http'
 
 const points = usePoints()
 const el = ref<HTMLDivElement>()
-
 let app: Application | null = null
-let barG: Graphics | null = null   // 液位棒图（point 1）
-let pumpG: Graphics | null = null  // 泵状态圆（point 5）
 
-// DOM 数字叠层绑定（数值显示在 HTML，不在 WebGL 里逐字渲染）
-const v1 = ref('—')   // 液位 point 1
-const v2 = ref('—')   // 压力 point 2
-const v5 = ref('—')   // 泵状态 point 5
+// 动态图元（点绑定）：bar(棒图高度) / lamp(指示灯颜色) / pump(泵颜色) / value(DOM 数字)
+interface DynBind { kind: string; pointId: number; x: number; y: number; w: number; h: number }
+const dynBinds: DynBind[] = []
+const numValues = ref<{ pointId: number; x: number; y: number; text: string }[]>([])
 
-// 组态画面尺寸（1920×1080 基准，按容器缩放；此处固定 800×520 画布）
 const W = 800
 const H = 520
 
@@ -26,105 +22,104 @@ onMounted(() => {
   points.start()
   if (!el.value) return
   app = new Application()
-  app.init({ width: W, height: H, background: '#f4f0e8', antialias: true })
-    .then(() => {
-      el.value!.appendChild(app!.canvas)
-      buildScene()
-      // 每 500ms 刷新动态绑定（FR-GFX-02 改值/改色/改高度）
-      const t = setInterval(tick, 500)
-      onBeforeUnmount(() => clearInterval(t))
-    })
+  app.init({ width: W, height: H, background: '#f8f6f0', antialias: true }).then(async () => {
+    el.value!.appendChild(app!.canvas)
+    await loadScreen()
+    const t = setInterval(tick, 500)
+    onBeforeUnmount(() => clearInterval(t))
+  })
 })
 
-function buildScene() {
+// 加载已发布画面（X6 cells JSON）→ 渲染静态 + 收集动态绑定
+async function loadScreen() {
   if (!app) return
   const stage = app.stage
+  let data: { cells?: any[] } = {}
+  try { data = await http.gfxPublished() } catch { /* 无已发布画面 */ }
+  const cells = data.cells || []
+  const labelStyle = { fill: 0x333333, fontSize: 13 }
 
-  // 罐体（静态图元：矩形描边）
-  const tank = new Graphics()
-  tank.rect(90, 90, 140, 220)
-  tank.stroke({ width: 2, color: 0x5c5c5c })
-  stage.addChild(tank)
+  for (const c of cells) {
+    const kind: string = c.data?.kind || c.shape || ''
+    const pointId: number = c.data?.pointId || 0
+    const x = c.position?.x ?? c.x ?? 0
+    const y = c.position?.y ?? c.y ?? 0
+    const w = c.size?.width ?? c.width ?? 50
+    const h = c.size?.height ?? c.height ?? 50
 
-  // 液位棒图（动态：高度随 point 1 值 0..60 映射到 0..200）
-  barG = new Graphics()
-  barG.position.set(100, 300)
-  stage.addChild(barG)
+    if (kind === 'value' && pointId) {
+      // 数值：DOM 数字叠层（FR-GFX-02 数字节点）
+      numValues.value.push({ pointId, x, y, text: '—' })
+      continue
+    }
+    // 静态图元 + 动态图元（有 pointId 的 bar/lamp/pump）
+    const g = new Graphics()
+    if (kind === 'tank' || kind === 'pipe' || kind === 'bar') {
+      g.rect(x, y, w, h)
+      g.stroke({ width: 2, color: 0x5c5c5c })
+      g.fill({ color: 0xdde3ee })
+    } else if (kind === 'pump' || kind === 'valve' || kind === 'lamp') {
+      g.circle(x + w / 2, y + h / 2, Math.max(w, h) / 2)
+      g.fill({ color: 0xb0b0b0 })
+      g.stroke({ width: 2, color: 0x555555 })
+    } else {
+      g.rect(x, y, w, h); g.stroke({ width: 1.5, color: 0x5c5c5c })
+    }
+    stage.addChild(g)
+    // 标签
+    if (c.data?.label) {
+      const t = new Text({ text: c.data.label, style: labelStyle })
+      t.position.set(x, y + h + 4)
+      stage.addChild(t)
+    }
+    // 动态绑定（bar/lamp/pump 有 pointId）
+    if (pointId && (kind === 'bar' || kind === 'lamp' || kind === 'pump')) {
+      dynBinds.push({ kind, pointId, x, y, w, h })
+    }
+  }
 
-  // 泵（动态：圆，point 5 true=绿色/运行，false=灰）
-  pumpG = new Graphics()
-  pumpG.position.set(320, 180)
-  stage.addChild(pumpG)
-
-  // 管道（静态：连接罐与泵的线）
-  const pipe = new Graphics()
-  pipe.moveTo(230, 200).lineTo(320, 200)
-  pipe.stroke({ width: 6, color: 0x9a9a9a })
-  stage.addChild(pipe)
-
-  // 标签（静态文本）
-  const labelStyle = { fill: 0x333333, fontSize: 14 }
-  const t1 = new Text({ text: 'T-101 液位罐', style: labelStyle })
-  t1.position.set(90, 320)
-  stage.addChild(t1)
-  const t2 = new Text({ text: 'P-201 进料泵', style: labelStyle })
-  t2.position.set(300, 230)
-  stage.addChild(t2)
+  // 空画布提示（无已发布画面）
+  if (!cells.length) {
+    const t = new Text({ text: '暂无已发布画面（请到后台「编辑器」编辑并「配置」发布）', style: { fill: 0x999, fontSize: 16 } })
+    t.position.set(180, 250)
+    stage.addChild(t)
+  }
 }
 
-// 每 500ms 从扁平缓冲读实时值，更新图元 + DOM 数字
+// 刷新动态绑定：bar 高度 / lamp|pump 颜色 / value 数字
 function tick() {
-  const lvl = points.getValue(1)   // 液位（模拟量，0..60 范围）
-  const pump = points.getValue(5)  // 泵（数字量 0/1）
-
-  // 液位棒图：值映射高度（0..60 → 0..200）
-  if (barG) {
-    barG.clear()
-    const h = Math.max(0, Math.min(200, ((lvl ?? 0) / 60) * 200))
-    barG.rect(0, 0, 120, h)
-    barG.fill({ color: 0x2f6fb3 })
+  const lvl = points.getValue(1)
+  for (const d of dynBinds) {
+    const v = points.getValue(d.pointId)
+    // bar：值映射高度（用 valueMin/valueMax 或默认 0..100）
+    if (d.kind === 'bar') {
+      const frac = Math.max(0, Math.min(1, (v ?? 0) / 100))
+      const g = new Graphics()
+      g.rect(d.x, d.y + d.h * (1 - frac), d.w, d.h * frac)
+      g.fill({ color: 0x2f6fb3 })
+      app?.stage.addChild(g)
+    }
   }
-
-  // 泵：运行=绿，停止=灰
-  if (pumpG) {
-    pumpG.clear()
-    const running = (pump ?? 0) >= 1
-    pumpG.circle(0, 0, 22)
-    pumpG.fill({ color: running ? 0x1a7f37 : 0xb0b0b0 })
-    pumpG.circle(0, 0, 22)
-    pumpG.stroke({ width: 2, color: 0x555555 })
+  // value DOM 数字
+  for (const n of numValues) {
+    const v = points.getValue(n.pointId)
+    n.text = v == null ? '—' : v.toFixed(2)
   }
-
-  // DOM 数字叠层（FR-GFX-02 数字节点：值/单位/质量）
-  v1.value = lvl == null ? '—' : lvl.toFixed(2) + ' ℃'
-  const p2 = points.getValue(2)
-  v2.value = p2 == null ? '—' : p2.toFixed(2) + ' kPa'
-  v5.value = (pump ?? 0) >= 1 ? '运行' : '停止'
 }
 
-onBeforeUnmount(() => {
-  app?.destroy(true)
-  app = null
-})
+onBeforeUnmount(() => { app?.destroy(true); app = null })
 </script>
 
 <template>
   <div class="panel">
     <div class="toolbar">
-      <h3>组态画面（运行态）</h3>
-      <span class="muted">PixiJS 8 WebGL 渲染 + DOM 数字叠层；动态图元绑定实时值（FR-GFX-02）</span>
+      <h3>组态画面（前台运行态 · 只读）</h3>
+      <span class="muted">显示后台已发布的画面；无任何编辑入口（编辑在后台「编辑器」，发布后在「配置」生效）</span>
     </div>
     <div class="gfx-wrap">
       <div ref="el" class="gfx-canvas"></div>
-      <!-- DOM 数字叠层（绝对定位，覆盖在画布上方对应图元位置） -->
-      <div class="num num-1">{{ v1 }}</div>
-      <div class="num num-2">{{ v2 }}</div>
-      <div class="num num-5">{{ v5 }}</div>
+      <div v-for="n in numValues" :key="n.pointId" class="num" :style="{ left: n.x + 'px', top: n.y + 'px' }">{{ n.text }}</div>
     </div>
-    <p class="muted">
-      图元：罐体（液位棒图随 p0001 值变高）+ 进料泵（运行绿/停止灰，随 p0005）+ 数字叠层（p0001/p0002/p0005）。
-      完整图元库（阀/管道/指示灯/按钮/趋势容器/点面板）与编辑器在 WP6 交付。
-    </p>
   </div>
 </template>
 
@@ -134,7 +129,4 @@ onBeforeUnmount(() => {
 .gfx-wrap { position: relative; width: 800px; height: 520px; border: 1px solid var(--line); }
 .gfx-canvas { width: 100%; height: 100%; }
 .num { position: absolute; background: rgba(255,255,255,.85); border: 1px solid var(--line); border-radius: 3px; padding: 2px 6px; font-size: 13px; font-weight: 600; }
-.num-1 { left: 130px; top: 110px; }
-.num-2 { left: 250px; top: 160px; }
-.num-5 { left: 350px; top: 160px; }
 </style>

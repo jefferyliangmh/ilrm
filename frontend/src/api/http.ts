@@ -85,6 +85,11 @@ export const http = {
     })
     if (!res.ok) throw new Error(`gfx save -> ${res.status}`)
   },
+  gfxPublish: async (id: number) => {
+    const res = await fetch(`${BASE}/gfx/${id}/publish`, { method: 'POST' })
+    if (!res.ok) throw new Error(`gfx publish -> ${res.status}`)
+  },
+  gfxPublished: () => getJson<{ cells?: unknown[] }>('/gfx/published'),
   ack: async (id: number) => {
     const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST', headers: authHeader() })
     if (!res.ok) throw new Error(`ack ${id} -> ${res.status}`)

@@ -399,6 +399,10 @@ public:
   ADD_METHOD_TO(ApiController::gfx_list, "/api/gfx", Get);
   ADD_METHOD_TO(ApiController::gfx_save, "/gfx", Post);
   ADD_METHOD_TO(ApiController::gfx_save, "/api/gfx", Post);
+  ADD_METHOD_TO(ApiController::gfx_publish, "/gfx/{id}/publish", Post);
+  ADD_METHOD_TO(ApiController::gfx_publish, "/api/gfx/{id}/publish", Post);
+  ADD_METHOD_TO(ApiController::gfx_published, "/gfx/published", Get);
+  ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
@@ -724,6 +728,43 @@ public:
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 发布画面（FR-ENG-05：后台编辑 → 发布 → 前台生效）：status draft → published
+  void gfx_publish(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "UPDATE gfx_screen SET status='published', updated_at=now() WHERE id=%llu",
+        static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 前台读取已发布画面（FR-ENG-05 前台只读运行态，仅返回 published 版本）
+  void gfx_published(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    PGresult* res = PQexec(g_pg,
+        "SELECT screen_json FROM gfx_screen WHERE status='published' ORDER BY updated_at DESC LIMIT 1");
+    if (res && PQntuples(res) > 0) respond(k200OK, PQgetvalue(res, 0, 0));
+    else respond(k200OK, "{\"cells\":[]}");
+    if (res) PQclear(res);
   }
 
   // 点表列表（FR-CFG 点表域 + FR-ASSET）：查 meta.point（工程点表，非实时快照）
