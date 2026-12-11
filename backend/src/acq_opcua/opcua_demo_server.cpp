@@ -44,6 +44,8 @@ int main() {
 #else
   UA_ServerConfig_setDefault(cfg); // 演示默认 None（SR-01 生产禁用；加密代码见 ILRM_OPCUA_ENCRYPT）
 #endif
+  // 设置 ApplicationUri（与证书 SAN 的 URI 匹配，OPC UA 证书验证要求）
+  cfg->applicationDescription.applicationUri = UA_STRING_ALLOC("urn:ilrm:opcua-server");
 
   // 3 个变量：ns=1;i=1 温度(double)、i=2 压力(double)、i=3 泵状态(bool)
   UA_NodeId ids[3];

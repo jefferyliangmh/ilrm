@@ -77,9 +77,12 @@ X509* make_cert(EVP_PKEY* key, const char* cn, int days, X509* issuer, EVP_PKEY*
   } else if (kind == Kind::Server) {
     add_ext(cert, issuer, NID_basic_constraints, "CA:FALSE");
     add_ext(cert, issuer, NID_ext_key_usage, "serverAuth");
+    // OPC UA 需要 ApplicationUri（URI 类型 SAN）+ 主机名/IP
+    add_ext(cert, issuer, NID_subject_alt_name, "URI:urn:ilrm:opcua-server,DNS:localhost,IP:127.0.0.1");
   } else {
     add_ext(cert, issuer, NID_basic_constraints, "CA:FALSE");
     add_ext(cert, issuer, NID_ext_key_usage, "clientAuth");
+    add_ext(cert, issuer, NID_subject_alt_name, "URI:urn:ilrm:opcua-client,DNS:localhost,IP:127.0.0.1");
   }
 
   X509_sign(cert, issuer_key ? issuer_key : key, EVP_sha256());

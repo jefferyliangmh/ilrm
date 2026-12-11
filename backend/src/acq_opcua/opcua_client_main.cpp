@@ -81,6 +81,7 @@ int main() {
 #else
   UA_ClientConfig_setDefault(ua_cfg);
 #endif
+  ua_cfg->clientDescription.applicationUri = UA_STRING_ALLOC("urn:ilrm:opcua-client");
   ua_cfg->timeout = 30000; // 演示服务器 1s 步进较慢，连接超时放宽到 30s
   UA_StatusCode s = UA_Client_connect(ua, "opc.tcp://127.0.0.1:4840");
   if (s != UA_STATUSCODE_GOOD) {
