@@ -12,13 +12,23 @@ def exec_query(base, query):
     with urllib.request.urlopen(url, timeout=120) as r:
         return json.loads(r.read())
 
-def ilp_send(host, port, lines):
-    if not lines:
-        return
-    payload = ("\n".join(lines) + "\n").encode()
-    s = socket.create_connection((host, port), timeout=60)
-    s.sendall(payload)
-    s.close()
+class IlpWriter:
+    """长连接 ILP 写入器：全程保持一个 TCP 连接，避免每批 close 导致 QuestDB 处理未完成就断开（此前 0.14% 丢失的根因）。"""
+    def __init__(self, host, port):
+        self.sock = socket.create_connection((host, port), timeout=120)
+
+    def send(self, lines):
+        if not lines:
+            return
+        payload = ("\n".join(lines) + "\n").encode()
+        self.sock.sendall(payload)
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_WR)  # 半关闭写方向，告知对端不再发送
+        except OSError:
+            pass
+        self.sock.close()
 
 def fmt_double(v):
     return repr(float(v))  # 最短往返表示，与 ilp.hpp %.17g 精度一致
@@ -37,6 +47,9 @@ def sync(main="http://127.0.0.1:9000", standby="http://127.0.0.1:9010",
         cur_ts, cur_pid = 0, 0
     total = 0
     print(f"[sync] 备库游标 ts={cur_ts}，目标 ts={target_ts}，开始增量同步", flush=True)
+
+    # 长连接 ILP 写入器
+    writer = IlpWriter(sb_host, sb_port)
 
     while True:
         # 2. 主库增量：复合游标 (ts, point_id)，且 ts ≤ 目标 ts（不碰实时），按 ts,point_id 排序分批
@@ -69,13 +82,14 @@ def sync(main="http://127.0.0.1:9000", standby="http://127.0.0.1:9010",
                 fields.append(f"source_ts={st}i")
             lines.append(f"samples,quality={quality} {','.join(fields)} {ts_ns}")
 
-        # 4. 写备库 ILP
-        ilp_send(sb_host, sb_port, lines)
+        # 4. 写备库 ILP（长连接）
+        writer.send(lines)
         total += len(lines)
         cur_ts = rows[-1][-1]   # 本批最后行 ts
         cur_pid = rows[-1][1]   # 本批最后行 point_id
         print(f"[sync] 已同步 {total} 行，游标 ts={cur_ts} pid={cur_pid}", flush=True)
 
+    writer.close()
     print(f"[sync] 完成，共同步 {total} 行", flush=True)
 
 if __name__ == "__main__":
