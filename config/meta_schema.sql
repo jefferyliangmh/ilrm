@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS alarm_event (
   state TEXT NOT NULL,
   ack_at_ns BIGINT,
   ack_by BIGINT,
+  area TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 

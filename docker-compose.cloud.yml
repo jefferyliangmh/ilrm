@@ -33,11 +33,12 @@ services:
       POSTGRES_USER: ilrm
       POSTGRES_PASSWORD: ilrm_dev_password
       POSTGRES_DB: ilrm
-    command: ["postgres", "-c", "ssl=on", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "wal_keep_size=64"]
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/certs/server.crt", "-c", "ssl_key_file=/certs/server.key", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "wal_keep_size=64"]
     ports:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./config/pg-certs:/certs:ro
 
   # 流复制从库（DB 主备）：pg_basebackup 拉取基线 + 持续恢复（只读）
   postgres-standby:
@@ -56,6 +57,7 @@ services:
     volumes:
       - pg_standby_data:/var/lib/postgresql/data
       - ./config/postgres/standby-entrypoint.sh:/entrypoint/standby-entrypoint.sh:ro
+      - ./config/pg-certs:/certs:ro
 
   emqx:
     image: emqx/emqx:5.8
