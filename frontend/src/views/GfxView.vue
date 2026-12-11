@@ -101,7 +101,7 @@ function tick() {
     }
   }
   // value DOM 数字
-  for (const n of numValues) {
+  for (const n of numValues.value) {
     const v = points.getValue(n.pointId)
     n.text = v == null ? '—' : v.toFixed(2)
   }
