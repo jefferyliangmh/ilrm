@@ -50,7 +50,7 @@ int main() {
   std::signal(SIGTERM, on_signal);
 #endif
 
-  const std::string address = "tcp://127.0.0.1:1883";
+  const std::string address = "ssl://127.0.0.1:8883"; // MQTT over TLS（SR-01）
   const std::string client_id = kEdgeId;
 
   // 模拟器：300 点（每第 5 个数字量，其余模拟量），墙钟时间基准
@@ -78,6 +78,12 @@ int main() {
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer5; // MQTT 5 专用初始化器（FR-UNS-04）
   conn.keepAliveInterval = 20;
   conn.will = &will;
+
+  // TLS（SR-01）：不验证服务器证书（演示自签）；生产设 enableServerCertAuth=1 + trustStore=ca.crt
+  MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
+  ssl.enableServerCertAuth = 0;
+  ssl.trustStore = nullptr;
+  conn.ssl = &ssl;
 
   rc = MQTTClient_connect(client, &conn);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT connect 失败 rc=%d\n", rc); return 2; }

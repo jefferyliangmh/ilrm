@@ -54,12 +54,16 @@ int main() {
 
   // 2) MQTT 订阅（同步客户端 MQTT 3.1.1，EMQX 跨版本路由）
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "tcp://127.0.0.1:1883", "ilrm-hist-writer",
+  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-hist-writer",
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT create 失败 rc=%d\n", rc); return 3; }
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
+  MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
+  ssl.enableServerCertAuth = 0;
+  ssl.trustStore = nullptr;
+  conn.ssl = &ssl;
   rc = MQTTClient_connect(client, &conn);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "MQTT connect 失败 rc=%d\n", rc); return 4; }
 

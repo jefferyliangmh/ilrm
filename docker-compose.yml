@@ -20,6 +20,7 @@ services:
       POSTGRES_USER: ilrm
       POSTGRES_PASSWORD: ilrm_dev_password
       POSTGRES_DB: ilrm
+    command: ["postgres", "-c", "ssl=on"]
     ports:
       - "5432:5432"
     volumes:
@@ -34,6 +35,8 @@ services:
       - "18083:18083" # Dashboard
     volumes:
       - emqx_data:/opt/emqx/data
+      - ./config/emqx/emqx.conf:/opt/emqx/etc/configs/ilrm-tls.conf:ro
+      - ./config/certs:/opt/emqx/etc/ilrm-certs:ro
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.0

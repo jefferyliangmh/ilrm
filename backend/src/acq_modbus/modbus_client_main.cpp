@@ -60,7 +60,7 @@ int main() {
 
   // ---- 2. 连接 EMQX（MQTT 5）----
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "tcp://127.0.0.1:1883", kEdgeId,
+  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", kEdgeId,
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[acq-modbus] MQTT create 失败 rc=%d\n", rc); modbus_free(mb); return 3; }
   const std::string death_topic = topic("NDEATH");
@@ -70,6 +70,10 @@ int main() {
   will.retained = 0;
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer5;
   conn.keepAliveInterval = 20;
+  MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
+  ssl.enableServerCertAuth = 0;
+  ssl.trustStore = nullptr;
+  conn.ssl = &ssl;
   conn.will = &will;
   rc = MQTTClient_connect(client, &conn);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[acq-modbus] MQTT connect 失败 rc=%d\n", rc); modbus_free(mb); return 4; }

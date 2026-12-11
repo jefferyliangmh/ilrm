@@ -75,8 +75,11 @@ ilrm::audit::AuditLog g_audit;
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
-  g_pg = PQconnectdb("host=127.0.0.1 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password");
-  return g_pg && PQstatus(g_pg) == CONNECTION_OK;
+  // sslmode=require（SR-01：PostgreSQL 加密）
+  g_pg = PQconnectdb("host=127.0.0.1 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
+  if (!g_pg || PQstatus(g_pg) != CONNECTION_OK) return false;
+  std::fprintf(stderr, "[gw] PostgreSQL SSL: %s\n", PQsslInUse(g_pg) ? "已加密" : "未加密");
+  return true;
 }
 
 void pg_audit(const ilrm::audit::AuditEvent& e) {
@@ -200,12 +203,16 @@ std::atomic<bool> g_stop{false};
 
 void mqtt_thread_fn() {
   MQTTClient client;
-  int rc = MQTTClient_create(&client, "tcp://127.0.0.1:1883", "ilrm-gateway",
+  int rc = MQTTClient_create(&client, "ssl://127.0.0.1:8883", "ilrm-gateway",
                              MQTTCLIENT_PERSISTENCE_NONE, nullptr);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT create 失败 rc=%d\n", rc); return; }
   MQTTClient_connectOptions conn = MQTTClient_connectOptions_initializer;
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
+  MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
+  ssl.enableServerCertAuth = 0;
+  ssl.trustStore = nullptr;
+  conn.ssl = &ssl;
   rc = MQTTClient_connect(client, &conn);
   if (rc != MQTTCLIENT_SUCCESS) { std::fprintf(stderr, "[gw] MQTT connect 失败 rc=%d\n", rc); return; }
   const std::string topic = "spBv1.0/ilrm/NDATA/+"; // 通配：所有边缘节点（uns-edge / acq-opcua 等）
