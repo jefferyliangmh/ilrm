@@ -1,0 +1,97 @@
+<script setup lang="ts">
+// 后台配置（FR-CFG 前台）：画面列表 + 报警配置查看 + 点表概览 + 发布前校验提示。
+// 完整 CRUD（各域创建/修改/作废/差异/搜索/站点复制）后续补齐；本页为配置管理入口。
+import { onMounted, ref, computed } from 'vue'
+import { http } from '../api/http'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
+const tab = ref<'gfx' | 'alarm' | 'point'>('gfx')
+
+// 画面列表（/api/gfx）
+const screens = ref<{ id: number; name: string; version: number; status: string }[]>([])
+// 报警配置（/api/config）
+const alarmConfig = ref('')
+// 点表（/api/points）
+const pointCount = ref(0)
+
+const STATUS = { draft: '草稿', published: '已发布', retired: '已作废' }
+
+async function load() {
+  try { screens.value = (await http.gfxList()).screens } catch { /* 忽略 */ }
+  try {
+    const r = await http.points()
+    pointCount.value = r.count
+  } catch { /* 忽略 */ }
+  try {
+    const res = await fetch('/api/config')
+    if (res.ok) alarmConfig.value = JSON.stringify(JSON.parse(await res.text()), null, 2)
+  } catch { /* 忽略 */ }
+}
+
+onMounted(load)
+
+// 发布前校验提示（FR-CFG-06 前端提示：画面绑定的点需存在——完整校验后端化）
+const bindingWarning = computed(() => screens.value.length === 0 ? '尚未有画面草稿' : '')
+
+function edit(id: number) {
+  router.push({ path: '/gfx-editor', query: { id } })
+}
+</script>
+
+<template>
+  <div class="panel">
+    <div class="toolbar">
+      <h3>后台配置</h3>
+      <button :class="{ on: tab === 'gfx' }" @click="tab = 'gfx'">画面</button>
+      <button :class="{ on: tab === 'alarm' }" @click="tab = 'alarm'">报警</button>
+      <button :class="{ on: tab === 'point' }" @click="tab = 'point'">点表</button>
+      <span class="spacer"></span>
+      <button @click="load">刷新</button>
+    </div>
+
+    <!-- 画面域（FR-CFG 画面列表/状态/版本 + 编辑入口） -->
+    <div v-if="tab === 'gfx'">
+      <table>
+        <thead><tr><th>ID</th><th>名称</th><th>版本</th><th>状态</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="s in screens" :key="s.id">
+            <td>{{ s.id }}</td>
+            <td>{{ s.name }}</td>
+            <td>v{{ s.version }}</td>
+            <td>{{ STATUS[s.status as keyof typeof STATUS] || s.status }}</td>
+            <td><button @click="edit(s.id)">编辑</button></td>
+          </tr>
+          <tr v-if="!screens.length"><td colspan="5" class="muted">暂无画面，前往「组态编辑器」新建</td></tr>
+        </tbody>
+      </table>
+      <p v-if="bindingWarning" class="muted">{{ bindingWarning }}</p>
+      <p class="muted">FR-CFG-01 画面域：列表/版本/状态；发布经 publish.ps1 生成签名发布包（FR-ENG-02）。</p>
+    </div>
+
+    <!-- 报警域（FR-CFG 报警配置只读查看） -->
+    <div v-else-if="tab === 'alarm'">
+      <h4>报警配置（alarm_config.json）</h4>
+      <pre class="json">{{ alarmConfig || '加载中…' }}</pre>
+      <p class="muted">FR-CFG 报警域：编辑在工程模式进行，发布前校验优先级/死区/限值（FR-CFG-06）。</p>
+    </div>
+
+    <!-- 点表域（FR-CFG 点表概览） -->
+    <div v-else>
+      <h4>点表</h4>
+      <p>当前实时点 <b>{{ pointCount }}</b> 个（源：/api/points）。</p>
+      <p class="muted">FR-CFG 点表域：完整 CRUD + 导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.toolbar h3 { margin-right: 8px; }
+.toolbar button.on { border-color: #b3261e; background: #fbeaea; }
+.spacer { flex: 1; }
+table { width: 100%; font-size: 13px; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.json { background: #f5f2ea; padding: 12px; border-radius: 4px; font-size: 12px; overflow: auto; max-height: 360px; }
+button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
+</style>

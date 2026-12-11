@@ -38,6 +38,7 @@ onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
         <RouterLink to="/audit">审计</RouterLink>
         <RouterLink to="/health">系统健康</RouterLink>
         <RouterLink to="/ops">运维台</RouterLink>
+        <RouterLink to="/config">配置</RouterLink>
       </nav>
       <span class="conn" :class="{ stale: staleMs > 0 && !connected }">
         {{ connected ? '已连接' : `数据停滞 ${(staleMs / 1000).toFixed(1)} s` }}
