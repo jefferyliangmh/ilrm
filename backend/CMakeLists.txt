@@ -105,6 +105,9 @@ if(ILRM_BUILD_MODBUS)
 
       add_executable(ilrm_modbus_rtu_client src/acq_modbus/modbus_rtu_client_main.cpp)
       target_link_libraries(ilrm_modbus_rtu_client PRIVATE ilrm_core modbus eclipse-paho-mqtt-c::paho-mqtt3cs)
+
+      add_executable(ilrm_modbus_rtu_wire tools/modbus_rtu_wire/main.cpp)
+      target_link_libraries(ilrm_modbus_rtu_wire PRIVATE ws2_32)
     else()
       message(STATUS "paho-mqtt 未找到，跳过 ilrm_modbus_client")
     endif()
@@ -126,8 +129,7 @@ else()
   message(STATUS "iceoryx 未找到，跳过 iceoryx2 数据面")
 endif()
 
-# ---- 证书生成/到期检查工具（OpenSSL，阶段 3 安全）----
-find_package(OpenSSL CONFIG)
+# ---- 证书生成/到期检查工具（OpenSSL，阶段 3 安全）----find_package(OpenSSL CONFIG)
 find_package(jsoncpp CONFIG)
 if(OpenSSL_FOUND AND jsoncpp_FOUND)
   add_executable(ilrm_cert_gen tools/cert_gen/main.cpp)
