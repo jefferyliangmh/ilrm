@@ -7,6 +7,7 @@
 #include <drogon/WebSocketController.h>
 #include <MQTTClient.h>
 #include <json/json.h>
+#include <libpq-fe.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
@@ -70,6 +71,26 @@ uint64_t now_ns(); // 前置声明（audit 在 now_ns 定义前使用）
 // ---- 审计日志（FR-SEC-01 不可否认）----
 ilrm::audit::AuditLog g_audit;
 
+// ---- PostgreSQL（meta 模块落库）----
+PGconn* g_pg = nullptr;
+
+bool pg_connect() {
+  g_pg = PQconnectdb("host=127.0.0.1 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password");
+  return g_pg && PQstatus(g_pg) == CONNECTION_OK;
+}
+
+void pg_audit(const ilrm::audit::AuditEvent& e) {
+  if (!g_pg) return;
+  char sql[256];
+  std::snprintf(sql, sizeof sql,
+      "INSERT INTO audit_event(seq, ts_ns, actor_id, action_id, resource_id, result_code) VALUES (%llu, %llu, %u, %u, %u, %u)",
+      static_cast<unsigned long long>(e.seq),
+      static_cast<unsigned long long>(e.ts_ns),
+      e.actor_id, e.action, e.resource, e.result);
+  PGresult* res = PQexec(g_pg, sql);
+  if (res) PQclear(res);
+}
+
 // ---- JWT 验证器（OIDC 资源服务器，FR-SEC-02/03）----
 ilrm::security::JwtVerifier g_jwt;
 bool g_jwt_ready = false;
@@ -84,7 +105,8 @@ static void audit(uint16_t action, uint32_t resource, uint8_t result) {
   e.action = action;
   e.resource = resource;
   e.result = result;
-  g_audit.record(e);
+  e.seq = g_audit.record(e); // 取分配的单调序号
+  pg_audit(e); // meta 落库（PostgreSQL）
 }
 
 // 校验 Authorization: Bearer <token>，成功返回 claims（FR-SEC-02）
@@ -594,6 +616,9 @@ int main() {
       std::fprintf(stderr, "[gw] 报警配置已加载\n");
     }
   }
+
+  // 连接 PostgreSQL（meta 模块落库）
+  std::fprintf(stderr, "[gw] PostgreSQL 连接 %s\n", pg_connect() ? "成功" : "失败（审计仅内存）");
 
   // 托管前端静态文件（生产由网关直接服务；未匹配控制器的请求回落静态文件）
   // 注：完整 mTLS（客户端证书验证）经 SSL_CONF_cmd（VerifyMode=Request + ClientCAFile）

@@ -66,11 +66,13 @@ class AuditLog {
 public:
   explicit AuditLog(size_t max_entries = 65536) : max_(max_entries) {}
 
-  void record(const AuditEvent& e) {
+  // 记录并返回分配的单调序号
+  uint64_t record(const AuditEvent& e) {
     AuditEvent ev = e;
     ev.seq = next_seq_++;
     buf_.push_back(ev);
     if (buf_.size() > max_) buf_.pop_front(); // 环形：满则丢最旧（生产可外置到 PostgreSQL）
+    return ev.seq;
   }
 
   [[nodiscard]] std::vector<AuditEvent> recent(size_t n) const {
