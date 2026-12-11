@@ -150,6 +150,7 @@ bool g_jwt_ready = false;
 
 // ---- 画面配置（只读，rt-gateway「画面配置只读 API」）----
 std::string g_alarm_config = "{}";
+std::string g_config_version = "unknown";  // 当前生效发布包版本（读 release/current.json，FR-ENG-05）
 
 static void audit(uint16_t action, uint32_t resource, uint8_t result) {
   ilrm::audit::AuditEvent e;
@@ -387,6 +388,8 @@ public:
   ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
   ADD_METHOD_TO(ApiController::config, "/config", Get);
   ADD_METHOD_TO(ApiController::config, "/api/config", Get);
+  ADD_METHOD_TO(ApiController::config_version, "/config/version", Get);
+  ADD_METHOD_TO(ApiController::config_version, "/api/config/version", Get);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
@@ -617,6 +620,15 @@ public:
     r->setStatusCode(k200OK);
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody(g_alarm_config);
+    cb(r);
+  }
+
+  // 当前生效发布包版本（FR-ENG-05 画面显示当前版本号；FR-ASSET-04 版本可见）
+  void config_version(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody("{\"version\":\"" + g_config_version + "\"}");
     cb(r);
   }
 
@@ -853,6 +865,21 @@ int main() {
     if (f) {
       g_alarm_config = std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
       std::fprintf(stderr, "[gw] 报警配置已加载\n");
+    }
+  }
+
+  // 加载当前生效发布包版本（release/current.json；FR-ENG-05 运行系统加载发布包）
+  {
+    std::ifstream f("D:/RW/ilrm/release/current.json");
+    if (f) {
+      std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      Json::CharReaderBuilder rb;
+      Json::Value root;
+      std::string errs;
+      std::istringstream js(json);
+      if (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("version"))
+        g_config_version = root["version"].asString();
+      std::fprintf(stderr, "[gw] 发布包版本 %s\n", g_config_version.c_str());
     }
   }
 
