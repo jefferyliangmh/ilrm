@@ -2,6 +2,11 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-11 FR-OBS-02 OTLP 实际集成
+- 安装 `opentelemetry-cpp[otlp-http]@1.30.0`（vcpkg，15 分钟）。
+- gateway 集成：MeterProvider + OTLP HTTP metric exporter（60s 周期）+ `ilrm.points` ObservableGauge 点数指标。
+- 实测：日志「OTLP 指标导出已初始化（points 点数）」，health ok；collector 不可达时静默不阻塞主链路。
+
 ## 2026-12-11 FR-TIME + FR-OBS 方案 + 长周期
 - **FR-TIME-03/04**：docs/TIME_SYNC.md（NTP/PTP 方案）；/api/ops 加 timeDriftMs（本机 vs PG 云端偏差），实测 10135ms 偏差被暴露。
 - **FR-OBS-02**：docs/OBSERVABILITY.md（OTLP 方案 + 指标映射），/api/ops 指标集已供运维台消费，OTLP 接入为部署期增强。
