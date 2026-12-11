@@ -67,3 +67,28 @@ export interface AuditEvent {
   resource: number
   result: number
 }
+
+// ---- 组态画面（FR-GFX：编辑与运行共享同一份 JSON）----
+export type GfxType = 'rect' | 'circle' | 'text' | 'value' | 'bar' | 'lamp' | 'pipe'
+
+export interface GfxElement {
+  id: string            // 图元唯一 ID
+  type: GfxType
+  x: number; y: number  // 左上角坐标（画布坐标系）
+  w: number; h: number  // 尺寸（circle 用 w 作直径）
+  label?: string        // 文本标签
+  fill?: string         // 填充色
+  stroke?: string       // 描边色
+  pointId?: number      // 动态绑定（改值/改色/改高度）
+  valueMin?: number     // 模拟量映射下界（bar 高度/value 阈值）
+  valueMax?: number     // 模拟量映射上界
+  locked?: boolean      // 锁定（不可拖动/编辑）
+}
+
+export interface GfxScreen {
+  version: number       // 不可变版本（FR-ASSET-04 / FR-HMI-06）
+  name: string
+  width: number
+  height: number
+  elements: GfxElement[]
+}

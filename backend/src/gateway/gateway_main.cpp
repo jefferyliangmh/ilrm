@@ -395,6 +395,10 @@ public:
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Get);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/ops/maintenance", Post);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Post);
+  ADD_METHOD_TO(ApiController::gfx_list, "/gfx", Get);
+  ADD_METHOD_TO(ApiController::gfx_list, "/api/gfx", Get);
+  ADD_METHOD_TO(ApiController::gfx_save, "/gfx", Post);
+  ADD_METHOD_TO(ApiController::gfx_save, "/api/gfx", Post);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
@@ -657,6 +661,67 @@ public:
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody("{\"maintenance\":" + std::string(g_maintenance ? "true" : "false") + "}");
     cb(r);
+  }
+
+  // 组态画面列表（FR-CFG-01 列表/筛选）：查 gfx_screen（不返回作废 retired）
+  void gfx_list(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::string body = "{\"screens\":[";
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg,
+          "SELECT id, name, version, status FROM gfx_screen WHERE status <> 'retired' ORDER BY id");
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                  ",\"version\":" + std::string(PQgetvalue(res, i, 2)) +
+                  ",\"status\":\"" + PQgetvalue(res, i, 3) + "\"}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 组态画面保存草稿（FR-CFG-01 创建/修改：按 name upsert，版本号 +1，保留 status）
+  void gfx_save(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("name") || !root.isMember("screen_json")) {
+      respond(k400BadRequest, "{\"error\":\"name/screen_json required\"}");
+      return;
+    }
+    const std::string name = root["name"].asString();
+    const std::string json = root["screen_json"].asString();
+    // upsert：存在则版本+1 更新，否则插入（draft）
+    char sql[512];
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO gfx_screen(name, version, screen_json, status) VALUES ('%s', 1, '%s', 'draft') "
+        "ON CONFLICT (name) DO UPDATE SET screen_json = EXCLUDED.screen_json, version = gfx_screen.version + 1, updated_at = now()",
+        name.c_str(), json.c_str());
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
   }
 
   // 证书到期检查（FR-SEC-05 运行时触发）：返回剩余天数+级别；到期/即将到期记录审计

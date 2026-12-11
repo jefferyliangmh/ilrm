@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: '/trend', name: 'trend', component: () => import('./views/TrendView.vue'), meta: { title: '趋势' } },
     { path: '/gfx', name: 'gfx', component: () => import('./views/GfxView.vue'), meta: { title: '组态' } },
     { path: '/workspace', name: 'workspace', component: () => import('./views/WorkspaceView.vue'), meta: { title: '同屏' } },
+    { path: '/gfx-editor', name: 'gfx-editor', component: () => import('./views/GfxEditor.vue'), meta: { title: '组态编辑器' } },
     { path: '/alarms', name: 'alarms', component: () => import('./views/AlarmsView.vue'), meta: { title: '报警' } },
     { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计' } },
     { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },

@@ -51,3 +51,14 @@ CREATE TABLE IF NOT EXISTS alarm_event (
 
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_event (ts_ns);
 CREATE INDEX IF NOT EXISTS idx_alarm_point_ts ON alarm_event (point_id, occurred_at_ns);
+
+-- 组态画面（FR-GFX / FR-CFG：画面配置版本化，编辑/运行共享同一份 JSON）
+CREATE TABLE IF NOT EXISTS gfx_screen (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  version INT NOT NULL DEFAULT 1,
+  screen_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',  -- draft 草稿 / published 已发布 / retired 作废（FR-CFG-01 作废非物理删除）
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);

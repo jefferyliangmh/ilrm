@@ -75,6 +75,15 @@ export const http = {
   stats: (pointId: number, fromNs: number, toNs: number) =>
     getJson<StatsResponse>(`/stats?point=${pointId}&from=${fromNs}&to=${toNs}`),
   audit: (token: string) => getJsonAuth<{ audit: AuditEvent[] }>('/audit', token),
+  gfxList: () => getJson<{ screens: { id: number; name: string; version: number; status: string }[] }>('/gfx'),
+  gfxSave: async (name: string, screenJson: string) => {
+    const res = await fetch(`${BASE}/gfx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, screen_json: screenJson }),
+    })
+    if (!res.ok) throw new Error(`gfx save -> ${res.status}`)
+  },
   ack: async (id: number) => {
     const res = await fetch(`${BASE}/alarms/${id}/ack`, { method: 'POST', headers: authHeader() })
     if (!res.ok) throw new Error(`ack ${id} -> ${res.status}`)
