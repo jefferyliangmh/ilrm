@@ -2,6 +2,11 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-11 FR-TIME + FR-OBS 方案 + 长周期
+- **FR-TIME-03/04**：docs/TIME_SYNC.md（NTP/PTP 方案）；/api/ops 加 timeDriftMs（本机 vs PG 云端偏差），实测 10135ms 偏差被暴露。
+- **FR-OBS-02**：docs/OBSERVABILITY.md（OTLP 方案 + 指标映射），/api/ops 指标集已供运维台消费，OTLP 接入为部署期增强。
+- **长周期**：docs/LONGRUN_PLAN.md（P-10/11/12 方法）+ scripts/soak_monitor.ps1（60s 记录 RSS/样本数，后台启动）。
+
 ## 2026-12-11 SR-02 双向 TLS + 前台修复
 - **SR-02**：cert_gen 客户端证书 CN=ilrm-collector-1（Edge Node ID）；EMQX `verify=verify_peer + fail_if_no_peer_cert=true`；全部 MQTT 客户端（uns-edge/hist-writer/gateway/alarm-engine/backup-edge/opcua/modbus）加 keyStore+privateKey。实测全客户端带证书连接成功，点数 300，测试 244/0。
 - **前台修复**：数字量显示「开/关」（原显示 0/1 被误认无值）；主显示区 flex 扩展吸附页面最低端（main/panel/tbl 高度链）。
