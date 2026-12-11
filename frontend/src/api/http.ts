@@ -77,6 +77,15 @@ export const http = {
   audit: (token: string) => getJsonAuth<{ audit: AuditEvent[] }>('/audit', token),
   gfxList: () => getJson<{ screens: { id: number; name: string; version: number; status: string }[] }>('/gfx'),
   metaPoints: () => getJson<{ points: { id: number; name: string; unit: string; type: string; rawLow: number | null; rawHigh: number | null }[] }>('/meta/points'),
+  dictList: (type: string) => getJson<{ dicts: { id: number; type: string; code: string; name: string; extra: string; status: string }[] }>(`/dict?type=${type}`),
+  dictSave: async (type: string, code: string, name: string, extra: string) => {
+    const res = await fetch(`${BASE}/dict`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, code, name, extra }) })
+    if (!res.ok) throw new Error(`dict save -> ${res.status}`)
+  },
+  dictRetire: async (id: number, status: string) => {
+    const res = await fetch(`${BASE}/dict/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+    if (!res.ok) throw new Error(`dict retire -> ${res.status}`)
+  },
   gfxSave: async (name: string, screenJson: string) => {
     const res = await fetch(`${BASE}/gfx`, {
       method: 'POST',

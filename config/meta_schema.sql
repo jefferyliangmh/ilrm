@@ -62,3 +62,15 @@ CREATE TABLE IF NOT EXISTS gfx_screen (
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- 数据字典（FR-CFG 字典域）：统一管理单位/责任区/报警类型/图元类型/采集模式/死区类型等
+CREATE TABLE IF NOT EXISTS dict (
+  id BIGSERIAL PRIMARY KEY,
+  dict_type TEXT NOT NULL,       -- 字典类型：unit/area/alarm_type/gfx_type/acq_mode/deadband_type
+  code TEXT NOT NULL,            -- 编码（类型内唯一，如 degC/工艺/high/cycle）
+  name TEXT NOT NULL,            -- 显示名
+  extra TEXT,                    -- 扩展信息（UCUM 映射、颜色等 JSON）
+  status TEXT NOT NULL DEFAULT 'active',  -- active 启用 / retired 作废
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE(dict_type, code)
+);

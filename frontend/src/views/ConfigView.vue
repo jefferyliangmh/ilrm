@@ -6,7 +6,7 @@ import { http } from '../api/http'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
-const tab = ref<'gfx' | 'alarm' | 'point'>('gfx')
+const tab = ref<'gfx' | 'alarm' | 'point' | 'dict'>('gfx')
 
 // 画面列表（/api/gfx）
 const screens = ref<{ id: number; name: string; version: number; status: string }[]>([])
@@ -14,6 +14,37 @@ const screens = ref<{ id: number; name: string; version: number; status: string 
 const alarmConfig = ref('')
 // 工程点表（/api/meta/points）
 const metaPoints = ref<{ id: number; name: string; unit: string; type: string; rawLow: number | null; rawHigh: number | null }[]>([])
+
+// 数据字典（FR-CFG 字典域）
+const DICT_TYPES = [
+  { code: 'unit', label: '单位（UCUM）' },
+  { code: 'area', label: '责任区' },
+  { code: 'alarm_type', label: '报警类型' },
+  { code: 'gfx_type', label: '图元类型' },
+  { code: 'acq_mode', label: '采集模式' },
+  { code: 'deadband_type', label: '死区类型' },
+]
+const dictType = ref('unit')
+const dicts = ref<{ id: number; type: string; code: string; name: string; extra: string; status: string }[]>([])
+// 新增/编辑表单
+const dictForm = ref({ code: '', name: '', extra: '' })
+
+async function loadDicts() {
+  try { dicts.value = (await http.dictList(dictType.value)).dicts } catch { /* 忽略 */ }
+}
+function switchDictType(t: string) { dictType.value = t; loadDicts() }
+
+async function saveDict() {
+  if (!dictForm.value.code || !dictForm.value.name) return
+  try {
+    await http.dictSave(dictType.value, dictForm.value.code, dictForm.value.name, dictForm.value.extra)
+    dictForm.value = { code: '', name: '', extra: '' }
+    await loadDicts()
+  } catch (e) { console.error(e) }
+}
+async function retireDict(id: number, to: string) {
+  try { await http.dictRetire(id, to); await loadDicts() } catch (e) { console.error(e) }
+}
 
 const STATUS = { draft: '草稿', published: '已发布', retired: '已作废' }
 
@@ -24,6 +55,7 @@ async function load() {
     const res = await fetch('/api/config')
     if (res.ok) alarmConfig.value = JSON.stringify(JSON.parse(await res.text()), null, 2)
   } catch { /* 忽略 */ }
+  loadDicts()
 }
 
 onMounted(load)
@@ -48,6 +80,7 @@ async function publish(id: number) {
       <button :class="{ on: tab === 'gfx' }" @click="tab = 'gfx'">画面</button>
       <button :class="{ on: tab === 'alarm' }" @click="tab = 'alarm'">报警</button>
       <button :class="{ on: tab === 'point' }" @click="tab = 'point'">点表</button>
+      <button :class="{ on: tab === 'dict' }" @click="tab = 'dict'">字典</button>
       <span class="spacer"></span>
       <button @click="load">刷新</button>
     </div>
@@ -82,7 +115,7 @@ async function publish(id: number) {
     </div>
 
     <!-- 点表域（FR-CFG 点表域：工程点表列表） -->
-    <div v-else>
+    <div v-else-if="tab === 'point'">
       <h4>工程点表</h4>
       <table>
         <thead><tr><th>ID</th><th>名称</th><th>单位</th><th>类型</th><th>量程</th></tr></thead>
@@ -99,6 +132,37 @@ async function publish(id: number) {
       </table>
       <p class="muted">FR-CFG 点表域：列表/量程/单位；完整 CRUD + 导入导出差异（FR-ASSET-05/FR-CFG-03）后续补齐。</p>
     </div>
+
+    <!-- 数据字典域（FR-CFG 字典域：类型 + 列表 + 新增/编辑 + 作废/恢复） -->
+    <div v-else>
+      <div class="dict-toolbar">
+        <button v-for="t in DICT_TYPES" :key="t.code" :class="{ on: dictType === t.code }" @click="switchDictType(t.code)">{{ t.label }}</button>
+      </div>
+      <table>
+        <thead><tr><th>ID</th><th>编码</th><th>名称</th><th>扩展（UCUM 等）</th><th>状态</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="d in dicts" :key="d.id">
+            <td>{{ d.id }}</td>
+            <td>{{ d.code }}</td>
+            <td>{{ d.name }}</td>
+            <td>{{ d.extra || '—' }}</td>
+            <td>{{ d.status === 'active' ? '启用' : '作废' }}</td>
+            <td>
+              <button v-if="d.status === 'active'" @click="retireDict(d.id, 'retired')">作废</button>
+              <button v-else @click="retireDict(d.id, 'active')">恢复</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <!-- 新增字典项 -->
+      <div class="dict-form">
+        <input v-model="dictForm.code" placeholder="编码（如 degC）" />
+        <input v-model="dictForm.name" placeholder="名称（如 摄氏度）" />
+        <input v-model="dictForm.extra" placeholder="扩展（如 UCUM:Cel）" />
+        <button @click="saveDict">新增</button>
+      </div>
+      <p class="muted">FR-CFG 字典域：完整增删改查 + 作废非物理删除（FR-CFG-01）；单位含 UCUM 映射（FR-ASSET-03）。</p>
+    </div>
   </div>
 </template>
 
@@ -110,5 +174,9 @@ async function publish(id: number) {
 table { width: 100%; font-size: 13px; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .json { background: #f5f2ea; padding: 12px; border-radius: 4px; font-size: 12px; overflow: auto; max-height: 360px; }
+.dict-toolbar { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.dict-toolbar button.on { border-color: #b3261e; background: #fbeaea; }
+.dict-form { display: flex; gap: 8px; margin-top: 8px; }
+.dict-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; flex: 1; }
 button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
 </style>

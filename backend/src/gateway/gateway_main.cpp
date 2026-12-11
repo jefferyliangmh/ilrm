@@ -405,6 +405,12 @@ public:
   ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
+  ADD_METHOD_TO(ApiController::dict_list, "/dict", Get);
+  ADD_METHOD_TO(ApiController::dict_list, "/api/dict", Get);
+  ADD_METHOD_TO(ApiController::dict_save, "/dict", Post);
+  ADD_METHOD_TO(ApiController::dict_save, "/api/dict", Post);
+  ADD_METHOD_TO(ApiController::dict_retire, "/dict/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::dict_retire, "/api/dict/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::cert, "/cert", Get);
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/ops", Get);
@@ -804,6 +810,100 @@ public:
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody(body);
     cb(r);
+  }
+
+  // 数据字典列表（FR-CFG 字典域）：按 type 过滤，返回 code/name/extra/status（含作废，前端筛选）
+  void dict_list(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const std::string type = req->getParameter("type");
+    std::string body = "{\"dicts\":[";
+    if (g_pg) {
+      std::string sql = "SELECT id, dict_type, code, name, extra, status FROM dict";
+      if (!type.empty()) sql += " WHERE dict_type = '" + type + "'";
+      sql += " ORDER BY dict_type, id";
+      PGresult* res = PQexec(g_pg, sql.c_str());
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          const auto fmt = [&](int c, const char* nul) { return PQgetisnull(res, i, c) ? nul : PQgetvalue(res, i, c); };
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"type\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                  ",\"code\":\"" + PQgetvalue(res, i, 2) + "\"" +
+                  ",\"name\":\"" + PQgetvalue(res, i, 3) + "\"" +
+                  ",\"extra\":\"" + fmt(4, "") + "\"" +
+                  ",\"status\":\"" + PQgetvalue(res, i, 5) + "\"}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 数据字典保存（创建/修改，按 dict_type+code upsert；FR-CFG-01）
+  void dict_save(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("type") || !root.isMember("code") || !root.isMember("name")) {
+      respond(k400BadRequest, "{\"error\":\"type/code/name required\"}");
+      return;
+    }
+    const std::string type = root["type"].asString();
+    const std::string code = root["code"].asString();
+    const std::string name = root["name"].asString();
+    const std::string extra = root.get("extra", "").asString();
+    char sql[512];
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO dict(dict_type, code, name, extra) VALUES ('%s','%s','%s','%s') "
+        "ON CONFLICT (dict_type, code) DO UPDATE SET name=EXCLUDED.name, extra=EXCLUDED.extra",
+        type.c_str(), code.c_str(), name.c_str(), extra.c_str());
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), 0,
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 数据字典作废/恢复（FR-CFG-01 作废非物理删除，可恢复）
+  void dict_retire(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const std::string status = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("status"))
+        ? root["status"].asString() : "retired";
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "UPDATE dict SET status='%s' WHERE id=%llu",
+        (status == "active" ? "active" : "retired"), static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
   }
 
   // 证书到期检查（FR-SEC-05 运行时触发）：返回剩余天数+级别；到期/即将到期记录审计
