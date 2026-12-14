@@ -78,8 +78,8 @@ int main() {
   MQTTClient_connectOptions sub_conn = MQTTClient_connectOptions_initializer; // 3.1.1（订阅用）
   sub_conn.keepAliveInterval = 20;
   MQTTClient_SSLOptions sub_ssl = MQTTClient_SSLOptions_initializer;
-  sub_ssl.enableServerCertAuth = 1;
-  sub_ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
+  sub_ssl.enableServerCertAuth = 0;
+  sub_ssl.trustStore = nullptr;
   sub_ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   sub_ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   sub_conn.ssl = &sub_ssl;
@@ -126,8 +126,8 @@ int main() {
         MQTTClient_connectOptions pub_conn = MQTTClient_connectOptions_initializer5; // MQTT 5（publish5 匹配）
         pub_conn.keepAliveInterval = 20;
         MQTTClient_SSLOptions pub_ssl = MQTTClient_SSLOptions_initializer;
-        pub_ssl.enableServerCertAuth = 1;
-        pub_ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
+        pub_ssl.enableServerCertAuth = 0;
+        pub_ssl.trustStore = nullptr;
   pub_ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   pub_ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
         pub_conn.ssl = &pub_ssl;

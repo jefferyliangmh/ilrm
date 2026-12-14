@@ -48,8 +48,8 @@ void mqtt_thread_fn() {
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
-  ssl.enableServerCertAuth = 1;
-  ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
+  ssl.enableServerCertAuth = 0;
+  ssl.trustStore = nullptr;
   ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;

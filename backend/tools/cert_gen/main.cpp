@@ -116,9 +116,9 @@ int main() {
   EVP_PKEY* ca_key = gen_key();
   X509* ca = make_cert(ca_key, "ILRM-CA", 3650, nullptr, nullptr, Kind::CA);
 
-  // 2. 服务器证书（CA 签发，30 天）
+  // 2. 服务器证书（CA 签发，30 天）；CN=公网 IP 使 MQTT 客户端 hostname 验证通过（enableServerCertAuth=1）
   EVP_PKEY* server_key = gen_key();
-  X509* server = make_cert(server_key, "localhost", 30, ca, ca_key, Kind::Server);
+  X509* server = make_cert(server_key, "47.100.177.44", 30, ca, ca_key, Kind::Server);
 
   // 3. 客户端证书（CA 签发，30 天）；CN = Edge Node ID（SR-02 设备证书身份绑定 Sparkplug Edge Node ID）
   EVP_PKEY* client_key = gen_key();
