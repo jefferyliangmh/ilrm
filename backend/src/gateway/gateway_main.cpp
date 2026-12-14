@@ -1685,11 +1685,26 @@ public:
       if (Json::parseFromStream(rb, ss, &root, &errs) && root.isMember("dataset")) {
         for (const auto& row : root["dataset"]) latest[row[0].asUInt64()] = row[1].asDouble();
       }
+      // 查点表 name/unit（供报表行显示）
+      std::unordered_map<uint64_t, std::pair<std::string, std::string>> meta;
+      {
+        PGresult* mr = PQexec(g_pg, "SELECT id, name, unit FROM point");
+        if (mr && PQresultStatus(mr) == PGRES_TUPLES_OK) {
+          for (int i = 0; i < PQntuples(mr); i++) {
+            meta[static_cast<uint64_t>(std::atoll(PQgetvalue(mr, i, 0)))] =
+                { PQgetvalue(mr, i, 1), PQgetisnull(mr, i, 2) ? "" : PQgetvalue(mr, i, 2) };
+          }
+        }
+        if (mr) PQclear(mr);
+      }
       std::string body = "{\"title\":\"" + title + "\",\"rows\":[";
       bool first = true;
       for (const uint64_t pid : point_ids) {
         const bool has_val = latest.count(pid) > 0;
         const double val = has_val ? latest[pid] : 0.0;
+        const auto mit = meta.find(pid);
+        const std::string pname = (mit != meta.end()) ? mit->second.first : ("p" + std::to_string(pid));
+        const std::string unit = (mit != meta.end()) ? mit->second.second : "";
         // FR-RPT-02 条件样式：区间命中给 style
         std::string style = "";
         for (const auto& c : conditions) {
@@ -1701,8 +1716,8 @@ public:
         }
         if (!first) body += ",";
         first = false;
-        body += "{\"pointId\":" + std::to_string(pid) + ",\"value\":" +
-                (has_val ? std::to_string(val) : "null") + ",\"style\":\"" + style + "\"}";
+        body += "{\"pointId\":" + std::to_string(pid) + ",\"name\":\"" + pname + "\",\"value\":" +
+                (has_val ? std::to_string(val) : "null") + ",\"unit\":\"" + unit + "\",\"style\":\"" + style + "\"}";
       }
       body += "]}";
       respond(k200OK, body);

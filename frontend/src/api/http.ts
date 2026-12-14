@@ -123,7 +123,7 @@ export const http = {
   reportRun: async (id: number) => {
     const res = await fetch(`${BASE}/reports/${id}/run`, { method: 'POST' })
     if (!res.ok) throw new Error(`report run -> ${res.status}`)
-    return await res.json() as { title: string; rows: { pointId: number; name: string; value: number | null; unit: string }[] }
+    return await res.json() as { title: string; rows: { pointId: number; name: string; value: number | null; unit: string; style: string }[] }
   },
   gfxSave: async (name: string, screenJson: string) => {
     const res = await fetch(`${BASE}/gfx`, {
