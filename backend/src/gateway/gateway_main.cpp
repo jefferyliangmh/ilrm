@@ -122,13 +122,24 @@ bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_n
 }
 
 // 报警状态迁移：INSERT 一条事件日志（append-only，FR-ALARM-07 幂等键 = point_id+kind+occurred_at_ns）
-void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state, const std::string& area) {
+// shelve_until_ns：搁置到期时间（0=不搁置）；FR-ALARM-04 到期自动解除由查询端过滤
+void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state,
+                        const std::string& area, uint64_t shelve_until_ns = 0) {
   if (!g_pg) return;
-  char sql[256];
-  std::snprintf(sql, sizeof sql,
-      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
-      static_cast<unsigned long long>(pid), kind.c_str(), prio,
-      static_cast<unsigned long long>(occ_ns), state, area.c_str());
+  char sql[512];
+  if (shelve_until_ns) {
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, shelve_until_ns) "
+        "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %llu)",
+        static_cast<unsigned long long>(pid), kind.c_str(), prio,
+        static_cast<unsigned long long>(occ_ns), state, area.c_str(),
+        static_cast<unsigned long long>(shelve_until_ns));
+  } else {
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
+        static_cast<unsigned long long>(pid), kind.c_str(), prio,
+        static_cast<unsigned long long>(occ_ns), state, area.c_str());
+  }
   PGresult* res = PQexec(g_pg, sql);
   if (res) PQclear(res);
 }
@@ -544,15 +555,18 @@ public:
     cb(r);
   }
 
-  void alarms(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+  void alarms(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
     // 返回当前活跃报警（FR-ALARM-06 报警列表数据源）：
-    // 用 DISTINCT ON (point_id, kind) 取每个「点×报警类型」的最新一条事件日志，
-    // 再过滤仍处于活跃态的状态（UNACK/ACKED/SHELVED/RTNUN），已恢复/正常的不在此列。
+    // DISTINCT ON (point_id, kind) 取最新一条；过滤活跃态；到期搁置自动解除（视为恢复，FR-ALARM-04）。
+    // 洪水过滤：?priority=N（只返回优先级 ≤N 的高优）+ ?area=xxx（责任区过滤）。
+    const int maxPriority = req->getParameter("priority").empty() ? 99 : std::atoi(req->getParameter("priority").c_str());
+    const std::string area = req->getParameter("area");
+    const uint64_t now = now_ns();
     std::string body = "{\"alarms\":[";
     if (g_pg) {
-      // 列序固定：0=id, 1=point_id, 2=kind, 3=priority, 4=state, 5=occurred_at_ns, 6=area
+      // 列序：0=id,1=point_id,2=kind,3=priority,4=state,5=occurred_at_ns,6=area,7=first_out,8=shelve_until_ns
       const char* sql =
-          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns, area "
+          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns, area, first_out, shelve_until_ns "
           "FROM alarm_event ORDER BY point_id, kind, id DESC";
       PGresult* res = PQexec(g_pg, sql);
       bool first = true;
@@ -561,8 +575,14 @@ public:
         for (int i = 0; i < n; i++) {
           const char* state = PQgetvalue(res, i, 4);
           const std::string st(state);
-          // 活跃态过滤：只保留需操作员关注的报警，已闭环（Normal）不返回
           if (st != "UNACK" && st != "ACKED" && st != "SHELVED" && st != "RTNUN") continue;
+          // FR-ALARM-04 到期搁置自动解除：SHELVED 且 shelve_until_ns 已过 → 不返回（视为恢复）
+          if (st == "SHELVED" && !PQgetisnull(res, i, 8) &&
+              static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 8))) < now) continue;
+          // FR-ALARM-06 洪水过滤：只返回优先级 ≤ maxPriority（数字越小越优先）
+          if (std::atoi(PQgetvalue(res, i, 3)) > maxPriority) continue;
+          // 责任区过滤（SR-03 RBAC）
+          if (!area.empty() && area != (PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6))) continue;
           if (!first) body += ",";
           first = false;
           body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
@@ -571,7 +591,8 @@ public:
                   ",\"priority\":" + std::string(PQgetvalue(res, i, 3)) +
                   ",\"state\":\"" + state + "\"" +
                   ",\"occurredAtNs\":" + std::string(PQgetvalue(res, i, 5)) +
-                  ",\"area\":\"" + (PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6)) + "\"}";
+                  ",\"area\":\"" + (PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6)) + "\"" +
+                  ",\"firstOut\":" + std::string(PQgetisnull(res, i, 7) ? "false" : (std::strcmp(PQgetvalue(res, i, 7), "t") == 0 ? "true" : "false")) + "}";
         }
       }
       if (res) PQclear(res);
@@ -603,7 +624,7 @@ public:
     respond(k200OK, "{\"ok\":true}");
   }
 
-  // 报警搁置（POST /alarms/{id}/shelve）：状态迁移 SHELVED + 审计
+  // 报警搁置（POST /alarms/{id}/shelve）：状态迁移 SHELVED + 到期时间（FR-ALARM-04）+ 审计
   void alarm_shelve(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
     auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
       auto r = HttpResponse::newHttpResponse();
@@ -616,7 +637,15 @@ public:
     if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
     uint64_t pid = 0, occ_ns = 0; std::string kind, area; int prio = 0;
     if (!alarm_lookup(id, pid, kind, occ_ns, prio, area)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
-    alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED", area);
+    // 搁置到期时间（秒）：body.shelveSeconds，默认 3600s；FR-ALARM-04 到期自动解除
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const uint64_t secs = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("shelveSeconds"))
+        ? root["shelveSeconds"].asUInt64() : 3600;
+    const uint64_t until_ns = now_ns() + secs * 1'000'000'000ULL;
+    alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED", area, until_ns);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
