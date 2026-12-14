@@ -15,10 +15,18 @@
 2. **网关侧**：从队列取快照/增量，跨机到云端 EMQX 仍序列化走 MQTT（跨机序列化是允许的）。
 3. **删除/保留** iceoryx_pub/sub 演示（保留但标注经典 iceoryx，不再用于生产描述）。
 
-## 四、当前状态
-- **未实施**（步骤 1-2 是进程架构重构，需用户确认后投入）。
-- 已做：变更单（DATA_PLANE_DECISION.md）+ 演示命名纠正（iceoryx_pub/sub 注释）。
+## 四、当前状态（B2 已实现核心）
+- ✅ **ilrm_node 合并单进程**（backend/src/node/node_main.cpp）：
+  - 采集线程 → 归一化（死区/缺源时间）→ `SampleQueue`（进程内有界队列）
+  - 报警线程（队列 pop → LimitDetector → ISA-18.2 状态机）
+  - 历史线程（队列 pop → ILP 批量 → QuestDB）
+  - 网关（Drogon：/api/health + /api/points 读内存快照）
+  - 实测：`/api/points` 返回 300 点，节点内样本不再回环公网 MQTT。
+- ✅ `SampleQueue`（backend/include/ilrm/node/sample_queue.hpp）：MPMC 线程安全 + 字节预算 + 满丢最老；单测 3 项（背压/丢弃/字节预算）。
+- ✅ 经典 iceoryx 演示改注释（非 iceoryx2）。
+- 🟡 **保留原多进程可执行文件**（ilrm_uns_edge/ilrm_hist_writer/ilrm_gateway/ilrm_alarm_engine）作为「分布式部署」备选，两者并存。
 
 ## 五、诚实结论
-- 在 B 方案重构完成前，**节点内一跳仍是公网 MQTT，P-01（p99≤200µs）不成立**。
-- 已停止把经典 iceoryx 演示叫 iceoryx2。
+- B2 核心数据面已跑通（单进程内多线程队列，节点内零序列化不回环公网 MQTT）。
+- 跨机到云端（QuestDB/PG/EMQX）仍序列化走公网（这是允许的）。
+- P-01（p99≤200µs）仍需 R-Linux 参考环境实测（本机 Windows 未测）。
