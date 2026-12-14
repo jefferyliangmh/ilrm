@@ -2,6 +2,16 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 结构性缺失补全（轮番重构）
+- **报警生产细节**：报警引擎从 PG alarm_rule 表读规则（统一配置 CRUD）；FR-ALARM-08 首出（FirstOutTracker + alarm_event.first_out）；FR-ALARM-04 搁置到期（shelve_until_ns + 查询端自动解除）；FR-ALARM-06 洪水过滤（priority/area 参数）；FR-ALARM-05 设备抑制（/suppress 端点 + suppress_reason 可见）；FR-ALARM-10 声音（Web Audio 按优先级音调 + 班次静音）+ 优先级图标文本双编码。
+- **北向 OPC UA Server**（FR-ACQ-02）：opcua_server_readonly 已实现（Basic256Sha256 加密 300 点只读，验证运行于 4841）。
+- **点表版本化/导入导出/校验**：FR-ASSET-04 point_version 表 + 保存记录版本；FR-ASSET-05/FR-CFG-03 导出 CSV/JSON + 导入先报告差异；FR-CFG-06 /gfx/{id}/validate 发布前校验绑定 pointId。
+- **交互标准 FR-UX**：点击目标≥24×24 + 焦点环 + prefers-reduced-motion + 快捷键帮助面板（Ctrl+K/?）。
+- **动态报表 FR-RPT**：report 表 + /api/reports 列表/保存(模板版本化)/执行(查点最新值)。
+- **供应链安全**：SLSA 文档（L2 声明，SBOM+签名已有）。
+- **趋势工作台**：FR-TREND-12 导出 CSV（时间戳/值/质量 UTF-8）。
+- **性能基线**：bench_baseline.ps1 + PERF_BASELINE.md（冷启动 699ms，写入 298.9 点/秒 demo 基线，不虚报达标）。
+
 ## 2026-12-11 网关卡死根治 + 运维台补全
 - **卡死根治**：二分定位根因为 WS 增量广播用 `queueInLoop` 同步 `send` 阻塞 event loop 致死锁 → 改为**独立发送线程 + 有界队列（bcast_thread_fn，满 1000 丢帧）**。实测：30 分钟连续探测 60 次无卡死，WS 客户端收 1781 帧。附加修复：PG connect/statement_timeout、OTLP collector 不可达跳过、删除无 /api 前缀路由（/gfx 等页面白屏根因）、GfxView fromJSON 容错。
 - **FR-OPS-10**：/api/ops 加 diskFreeGB（D 盘剩余，容量预测输入）。
