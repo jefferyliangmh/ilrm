@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS gfx_screen (
   version INT NOT NULL DEFAULT 1,
   screen_json TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft',  -- draft 草稿 / published 已发布 / retired 作废（FR-CFG-01 作废非物理删除）
+  published_by TEXT,                     -- FR-CFG-07 发布人
+  published_at TIMESTAMPTZ,              -- FR-CFG-07 发布时间
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );

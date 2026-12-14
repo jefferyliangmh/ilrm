@@ -1,0 +1,2 @@
+ALTER TABLE gfx_screen ADD COLUMN IF NOT EXISTS published_by TEXT;
+ALTER TABLE gfx_screen ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;

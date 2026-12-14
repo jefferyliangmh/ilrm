@@ -500,6 +500,7 @@ public:
   ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
   ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
   ADD_METHOD_TO(ApiController::config, "/api/config", Get);
+  ADD_METHOD_TO(ApiController::search, "/api/search", Get);
   ADD_METHOD_TO(ApiController::config_version, "/api/config/version", Get);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Get);
   ADD_METHOD_TO(ApiController::ops_maintenance, "/api/ops/maintenance", Post);
@@ -806,6 +807,38 @@ public:
     cb(r);
   }
 
+  // 配置搜索（FR-CFG-04）：?q= 搜索点名/画面/报表/报警规则，返回分组命中
+  void search(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const std::string q = req->getParameter("q");
+    std::string body = "{\"q\":\"" + q + "\",\"points\":[],\"screens\":[],\"reports\":[]}";
+    if (g_pg && !q.empty()) {
+      auto query = [&](const char* sql, const char* key) -> std::string {
+        PGresult* res = PQexec(g_pg, sql);
+        std::string arr = "[]";
+        if (res && PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) > 0) {
+          arr = "[";
+          for (int i = 0; i < PQntuples(res); i++) {
+            if (i) arr += ",";
+            arr += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) + ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"}";
+          }
+          arr += "]";
+        }
+        if (res) PQclear(res);
+        return arr;
+      };
+      const std::string like = "'%" + q + "%'";
+      std::string p = query(("SELECT id, name FROM point WHERE name ILIKE " + like + " LIMIT 20").c_str(), "points");
+      std::string s = query(("SELECT id, name FROM gfx_screen WHERE name ILIKE " + like + " LIMIT 20").c_str(), "screens");
+      std::string rp = query(("SELECT id, name FROM report WHERE name ILIKE " + like + " LIMIT 20").c_str(), "reports");
+      body = "{\"q\":\"" + q + "\",\"points\":" + p + ",\"screens\":" + s + ",\"reports\":" + rp + "}";
+    }
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
   // 当前生效发布包版本（FR-ENG-05 画面显示当前版本号；FR-ASSET-04 版本可见）
   void config_version(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
     auto r = HttpResponse::newHttpResponse();
@@ -921,7 +954,7 @@ public:
   }
 
   // 发布画面（FR-ENG-05：后台编辑 → 发布 → 前台生效）：status draft → published
-  void gfx_publish(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+  void gfx_publish(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
     auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
       auto r = HttpResponse::newHttpResponse();
       r->setStatusCode(code);
@@ -930,9 +963,12 @@ public:
       cb(r);
     };
     if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
-    char sql[128];
-    std::snprintf(sql, sizeof sql, "UPDATE gfx_screen SET status='published', updated_at=now() WHERE id=%llu",
-        static_cast<unsigned long long>(id));
+    // FR-CFG-07 发布记录：发布人（?by=，生产从 JWT sub）+ 发布时间 published_at
+    const std::string by = req->getParameter("by").empty() ? "unknown" : req->getParameter("by");
+    char sql[300];
+    std::snprintf(sql, sizeof sql,
+        "UPDATE gfx_screen SET status='published', published_by='%s', published_at=now(), updated_at=now() WHERE id=%llu",
+        by.c_str(), static_cast<unsigned long long>(id));
     PGresult* res = PQexec(g_pg, sql);
     if (res) PQclear(res);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(id),
