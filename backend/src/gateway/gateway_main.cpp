@@ -513,6 +513,8 @@ public:
   ADD_METHOD_TO(ApiController::gfx_validate, "/api/gfx/{id}/validate", Get);
   ADD_METHOD_TO(ApiController::gfx_diff, "/api/gfx/{id}/diff", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
+  ADD_METHOD_TO(ApiController::assets, "/api/assets", Get);
+  ADD_METHOD_TO(ApiController::asset_rename, "/api/assets/{id}/rename", Post);
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::meta_points_export, "/api/meta/points/export", Get);
@@ -1280,6 +1282,76 @@ public:
   void spa_fallback(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
     auto r = HttpResponse::newFileResponse("D:/RW/ilrm/frontend/dist/index.html");
     cb(r);
+  }
+
+  // 资产树（FR-ASSET-01：ISA-95 六级层级 enterprise/site/area/work_center/unit/equipment）
+  void assets(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::string body = "{\"assets\":[";
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg, "SELECT id, name, level, parent_id, version FROM asset ORDER BY id");
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          const auto fmt = [&](int c) { return PQgetisnull(res, i, c) ? std::string("null") : std::string(PQgetvalue(res, i, c)); };
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                  ",\"level\":\"" + PQgetvalue(res, i, 2) + "\"" +
+                  ",\"parentId\":" + fmt(3) +
+                  ",\"version\":" + std::string(PQgetvalue(res, i, 4)) + "}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 资产改名（FR-ASSET-01：改名生成新版本，不覆盖；INSERT asset_version 记录）
+  void asset_rename(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("newName")) {
+      respond(k400BadRequest, "{\"error\":\"newName required\"}");
+      return;
+    }
+    const std::string new_name = root["newName"].asString();
+    // 旧名 + 旧版本
+    PGresult* res = PQexec(g_pg, ("SELECT name, version FROM asset WHERE id=" + std::to_string(id)).c_str());
+    if (!res || PQntuples(res) == 0) { if (res) PQclear(res); respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    const std::string old_name = PQgetvalue(res, 0, 0);
+    const int old_ver = std::atoi(PQgetvalue(res, 0, 1));
+    PQclear(res);
+    // 记录版本
+    char vsql[512];
+    std::snprintf(vsql, sizeof vsql,
+        "INSERT INTO asset_version(asset_id, version, old_name, new_name) VALUES (%llu, %d, '%s', '%s')",
+        static_cast<unsigned long long>(id), old_ver, old_name.c_str(), new_name.c_str());
+    PGresult* vres = PQexec(g_pg, vsql);
+    if (vres) PQclear(vres);
+    // 更新名称 + 版本
+    char usql[256];
+    std::snprintf(usql, sizeof usql, "UPDATE asset SET name='%s', version=%d WHERE id=%llu",
+        new_name.c_str(), old_ver + 1, static_cast<unsigned long long>(id));
+    PGresult* ures = PQexec(g_pg, usql);
+    if (ures) PQclear(ures);
+    respond(k200OK, "{\"ok\":true,\"version\":" + std::to_string(old_ver + 1) + "}");
   }
 
   // 点表列表（FR-CFG 点表域 + FR-ASSET）：查 meta.point（工程点表，非实时快照）

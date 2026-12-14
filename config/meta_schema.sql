@@ -2,7 +2,21 @@
 CREATE TABLE IF NOT EXISTS asset (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
+  level TEXT NOT NULL DEFAULT 'site',  -- ISA-95 六级：enterprise/site/area/work_center/unit/equipment
+  parent_id BIGINT REFERENCES asset(id) ON DELETE CASCADE,
+  version INT NOT NULL DEFAULT 1,
   area TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 资产改名生成新版本（FR-ASSET-01：改名不覆盖，INSERT 一条版本记录）
+CREATE TABLE IF NOT EXISTS asset_version (
+  id BIGSERIAL PRIMARY KEY,
+  asset_id BIGINT NOT NULL,
+  version INT NOT NULL,
+  old_name TEXT,
+  new_name TEXT,
+  changed_by TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
