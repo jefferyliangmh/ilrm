@@ -505,6 +505,8 @@ public:
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
+  ADD_METHOD_TO(ApiController::meta_points_export, "/api/meta/points/export", Get);
+  ADD_METHOD_TO(ApiController::meta_points_import, "/api/meta/points/import", Post);
   ADD_METHOD_TO(ApiController::alarm_rules, "/api/alarms/rules", Get);
   ADD_METHOD_TO(ApiController::alarm_rule_save, "/api/alarms/rules", Post);
   ADD_METHOD_TO(ApiController::alarm_rule_retire, "/api/alarms/rules/{id}/retire", Post);
@@ -1193,6 +1195,84 @@ public:
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody(body);
     cb(r);
+  }
+
+  // 点表导出（FR-ASSET-05）：?format=csv|json（UTF-8，含 id/name/unit/value_type/raw_low/raw_high）
+  void meta_points_export(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const bool csv = (req->getParameter("format") == "csv");
+    std::string body = csv ? "id,name,unit,value_type,raw_low,raw_high\n" : "{\"points\":[";
+    bool first = true;
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg, "SELECT id, name, unit, value_type, raw_low, raw_high FROM point ORDER BY id");
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          const auto fmt = [&](int c) { return PQgetisnull(res, i, c) ? std::string("") : std::string(PQgetvalue(res, i, c)); };
+          if (csv) {
+            body += std::string(PQgetvalue(res, i, 0)) + "," + PQgetvalue(res, i, 1) + "," + fmt(2) + "," +
+                    PQgetvalue(res, i, 3) + "," + fmt(4) + "," + fmt(5) + "\n";
+          } else {
+            if (!first) body += ",";
+            first = false;
+            body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                    ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                    ",\"unit\":\"" + fmt(2) + "\"" +
+                    ",\"value_type\":\"" + PQgetvalue(res, i, 3) + "\"" +
+                    ",\"raw_low\":" + (fmt(4).empty() ? "null" : fmt(4)) +
+                    ",\"raw_high\":" + (fmt(5).empty() ? "null" : fmt(5)) + "}";
+          }
+        }
+      }
+      if (res) PQclear(res);
+    }
+    if (!csv) body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(csv ? CT_TEXT_PLAIN : CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 点表导入（FR-ASSET-05 / FR-CFG-03）：先报告差异（新增/修改/不变），不直接写库，由前端确认后再保存
+  void meta_points_import(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("points")) {
+      respond(k400BadRequest, "{\"error\":\"points required\"}");
+      return;
+    }
+    // 现有点表（id → name|unit|value_type）
+    std::unordered_map<uint64_t, std::string> existing;
+    PGresult* res = PQexec(g_pg, "SELECT id, name, unit, value_type FROM point");
+    if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+      for (int i = 0; i < PQntuples(res); i++) {
+        existing[static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 0)))] = std::string(PQgetvalue(res, i, 1)) + "|" +
+            (PQgetisnull(res, i, 2) ? "" : PQgetvalue(res, i, 2)) + "|" + PQgetvalue(res, i, 3);
+      }
+    }
+    if (res) PQclear(res);
+    int added = 0, modified = 0, unchanged = 0;
+    for (const auto& p : root["points"]) {
+      const uint64_t id = p["id"].asUInt64();
+      const std::string sig = p.get("name", "").asString() + "|" + p.get("unit", "").asString() + "|" + p.get("value_type", "double").asString();
+      const auto it = existing.find(id);
+      if (it == existing.end()) added++;
+      else if (it->second != sig) modified++;
+      else unchanged++;
+    }
+    respond(k200OK, "{\"added\":" + std::to_string(added) +
+        ",\"modified\":" + std::to_string(modified) +
+        ",\"unchanged\":" + std::to_string(unchanged) + "}");
   }
 
   // 数据字典列表（FR-CFG 字典域）：按 type 过滤，返回 code/name/extra/status（含作废，前端筛选）
