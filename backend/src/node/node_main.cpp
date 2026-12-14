@@ -27,6 +27,8 @@
 #include "ilrm/sim/simulator.hpp"
 
 #include <drogon/drogon.h>
+#include <drogon/WebSocketController.h>
+#include <realtime.pb.h>
 
 using namespace drogon;
 using namespace ilrm;
@@ -230,6 +232,81 @@ public:
   }
 };
 
+// ---- Protobuf 二进制帧（FR-RT-02：Sample → ilrm::rt::Sample）----
+ilrm::rt::Sample to_pb_sample(const Sample& s) {
+  ilrm::rt::Sample pb;
+  pb.set_point_id(s.point_id);
+  pb.set_ingress_ts_ns(s.ingress_ts_ns);
+  if (s.source_ts_ns) pb.set_source_ts_ns(s.source_ts_ns);
+  switch (static_cast<Quality>(s.quality)) {
+    case Quality::Good:      pb.set_quality(ilrm::rt::Q_GOOD);      break;
+    case Quality::Uncertain: pb.set_quality(ilrm::rt::Q_UNCERTAIN); break;
+    default:                 pb.set_quality(ilrm::rt::Q_BAD);       break;
+  }
+  pb.set_status_code(s.status_code);
+  pb.set_sequence(s.sequence);
+  switch (static_cast<ValueType>(s.value_type)) {
+    case ValueType::Bool:   pb.set_bool_value(s.value_bool != 0); break;
+    case ValueType::Int64:  pb.set_int_value(s.value_int);       break;
+    case ValueType::Double: pb.set_double_value(s.value_double); break;
+    case ValueType::Enum:   pb.set_enum_value(s.value_enum);     break;
+  }
+  return pb;
+}
+
+// WS 客户端集合 + 广播（快照帧，FR-RT-02）
+std::mutex g_ws_mu;
+std::unordered_set<WebSocketConnectionPtr> g_ws_clients;
+
+void bcast_snapshot() {
+  std::vector<Sample> samples;
+  {
+    std::lock_guard<std::mutex> lk(g_snap_mu);
+    for (const auto& kv : g_snap) samples.push_back(kv.second);
+  }
+  ilrm::rt::Frame frame;
+  frame.set_kind(ilrm::rt::Frame::SNAPSHOT);
+  frame.set_ts_ns(now_ns());
+  ilrm::rt::Snapshot snap;
+  for (const auto& s : samples) *snap.add_samples() = to_pb_sample(s);
+  snap.set_snap_version(1);  // FR-RT-01 快照版本
+  frame.set_payload(snap.SerializeAsString());
+  const std::string bin = frame.SerializeAsString();
+  std::vector<WebSocketConnectionPtr> targets;
+  {
+    std::lock_guard<std::mutex> lk(g_ws_mu);
+    targets.assign(g_ws_clients.begin(), g_ws_clients.end());
+  }
+  for (const auto& ws : targets) {
+    if (ws && ws->connected()) ws->send(bin.data(), bin.size(), WebSocketMessageType::Binary);
+  }
+}
+
+void bcast_thread_fn() {
+  while (!g_stop) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    bcast_snapshot();
+  }
+}
+
+// WS 控制器（/ws：周期广播快照帧，含质量/双时间戳/序列号）
+class NodeWs : public drogon::WebSocketController<NodeWs> {
+public:
+  WS_PATH_LIST_BEGIN
+  WS_PATH_ADD("/ws");
+  WS_PATH_LIST_END
+
+  void handleNewConnection(const HttpRequestPtr&, const WebSocketConnectionPtr& ws) override {
+    std::lock_guard<std::mutex> lk(g_ws_mu);
+    g_ws_clients.insert(ws);
+  }
+  void handleConnectionClosed(const WebSocketConnectionPtr& ws) override {
+    std::lock_guard<std::mutex> lk(g_ws_mu);
+    g_ws_clients.erase(ws);
+  }
+  void handleNewMessage(const WebSocketConnectionPtr&, std::string&&, const WebSocketMessageType&) override {}
+};
+
 int main() {
   std::signal(SIGINT, on_signal);
 #ifdef SIGTERM
@@ -248,6 +325,7 @@ int main() {
   std::thread acq(acq_thread, &alarm_q, &hist_q);
   std::thread alarm(alarm_thread, &alarm_q, std::cref(rules));
   std::thread hist(hist_thread, &hist_q);
+  std::thread bcast(bcast_thread_fn);
 
   std::fprintf(stderr, "[ilrm-node] B2 单进程数据面已启动（采集→队列→报警/历史→网关，多线程）\n");
 
