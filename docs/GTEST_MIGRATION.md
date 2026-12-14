@@ -26,6 +26,7 @@
 4. 全量清除编译 + `ctest` 跑通 244 项。
 
 ## 状态
-- 未完成：尝试用宏兼容层（mini_test.hpp 转发到 gtest）时遇到**预处理器同名宏递归阻止展开**（TEST/EXPECT_EQ 同名宏无法转发），需逐文件改写断言宏（TEST(name)→TEST(ILRM,name)、EXPECT→EXPECT_TRUE），体量大（244 项 × 16 文件）。
-- 已回退到 mini_test（244/0 保持通过）。
-- 待办：逐文件改写（可脚本化批量替换断言宏），需用户确认是否现在投入。
+- ✅ 已完成：脚本化改写 18 个测试文件（`TEST(name)`→`TEST(ILRM, name)`、`EXPECT(x)`→`EXPECT_TRUE(x)`、`RUN_ALL_TESTS()` 移除、include 换 `<gtest/gtest.h>`）。
+- ✅ CMake 链接 `GTest::gtest_main`，`find_package(GTest CONFIG REQUIRED)`。
+- ✅ `ctest` 88 tests 全过（0 失败）。
+- mini_test.hpp 已弃用（测试文件不再引用）。

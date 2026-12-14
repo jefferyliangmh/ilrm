@@ -2,6 +2,11 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 ilrm_node 补全 + GoogleTest 迁移
+- **ilrm_node PG 规则**：报警线程从 PG alarm_rule 加载规则（替代演示规则，含 deviation/rate 字段）；云端 ALTER/INSERT 脚本（scripts/alter_alarm_rule.sql + insert_alarm_rule.sql）。
+- **ilrm_node WS 快照帧**：/ws 周期广播 Protobuf Frame+Snapshot（含质量/双时间戳/序列号），实测解码 pointId/quality/sourceTs/seq 正确。
+- **GoogleTest 迁移**：脚本化改写 18 个测试文件（TEST→TEST(ILRM,)、EXPECT→EXPECT_TRUE、RUN_ALL_TESTS 移除）+ CMake GTest::gtest_main；ctest 88 tests 全过。
+
 ## 2026-12-14 B2 数据面（合并单进程 + 进程内多线程队列）
 - **SampleQueue**：进程内有界队列（MPMC 线程安全 + 字节预算 + 满丢最老），单测 3 项（背压/丢弃/字节预算），测试 256/0。
 - **ilrm_node**：合并单进程（采集线程→归一化→SampleQueue→报警线程/历史线程→Drogon 网关），节点内样本零序列化不回环公网 MQTT；实测 /api/points 返回 300 点。
