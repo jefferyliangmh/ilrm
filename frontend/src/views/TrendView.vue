@@ -198,6 +198,7 @@ async function exportCsv() {
       </label>
       <button @click="queryHistory">查询历史</button>
       <button @click="exportCsv">导出 CSV</button>
+      <button @click="chart?.exportPng()">导出 PNG</button>
       <button v-if="replaying" @click="resumeLive">恢复实时</button>
       <button v-else @click="toggleFollow">{{ following ? '暂停跟随' : '跟随' }}</button>
       <span v-if="replaying" class="replay-badge">回放中</span>

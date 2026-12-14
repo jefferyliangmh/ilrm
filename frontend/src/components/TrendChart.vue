@@ -184,7 +184,18 @@ function pause() {
   following.value = false
 }
 
-defineExpose({ append, load, reset, resume, pause, following })
+// 导出 PNG（FR-TREND-12）：取 uPlot 内部 canvas 截图
+function exportPng() {
+  if (!plot) return
+  const canvas = plot.root.querySelector('canvas') as HTMLCanvasElement | null
+  if (!canvas) return
+  const a = document.createElement('a')
+  a.href = canvas.toDataURL('image/png')
+  a.download = 'trend-' + Date.now() + '.png'
+  a.click()
+}
+
+defineExpose({ append, load, reset, resume, pause, following, exportPng })
 </script>
 
 <template>
