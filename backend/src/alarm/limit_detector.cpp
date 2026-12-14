@@ -10,6 +10,12 @@ bool LimitDetector::over_limit(double v) const noexcept {
     case LimitKind::Low:
     case LimitKind::LowLow:
       return v <= cfg_.setpoint;
+    case LimitKind::Deviation: {
+      const double d = (v >= cfg_.setpoint) ? (v - cfg_.setpoint) : (cfg_.setpoint - v);
+      return d >= cfg_.deviation_limit;
+    }
+    case LimitKind::Rate:
+      return false;  // 变化率在 update() 里计算（需 prev 值/时间）
   }
   return false;
 }
@@ -22,13 +28,36 @@ bool LimitDetector::back_in_normal(double v) const noexcept {
     case LimitKind::Low:
     case LimitKind::LowLow:
       return v >= cfg_.setpoint + cfg_.deadband;
+    case LimitKind::Deviation: {
+      const double d = (v >= cfg_.setpoint) ? (v - cfg_.setpoint) : (cfg_.setpoint - v);
+      return d <= cfg_.deviation_limit - cfg_.deadband;
+    }
+    case LimitKind::Rate:
+      return false;  // 由 update() 的 over 变量决定恢复
   }
   return false;
 }
 
 std::optional<Event> LimitDetector::update(double value, uint64_t now_ns) noexcept {
+  // 变化率检测：先更新 prev 值/时间，计算 |rate|（FR-ALARM-01 Rate）
+  bool over = false;
+  if (cfg_.kind == LimitKind::Rate) {
+    double rate = 0.0;
+    if (has_prev_ && now_ns > prev_time_ns_) {
+      const double dt_s = static_cast<double>(now_ns - prev_time_ns_) / 1e9;
+      if (dt_s > 0) rate = (value - prev_value_) / dt_s;
+    }
+    prev_value_ = value;
+    prev_time_ns_ = now_ns;
+    has_prev_ = true;
+    const double ar = rate >= 0 ? rate : -rate;
+    over = ar >= cfg_.rate_limit;
+  } else {
+    over = over_limit(value);
+  }
+
   if (!active_) {
-    if (over_limit(value)) {
+    if (over) {
       if (!candidate_) {
         candidate_ = true;
         candidate_since_ns_ = now_ns;
@@ -48,7 +77,8 @@ std::optional<Event> LimitDetector::update(double value, uint64_t now_ns) noexce
   }
 
   // 活跃中：等待回到死区带内并持续 off_delay。
-  if (back_in_normal(value)) {
+  const bool normal = (cfg_.kind == LimitKind::Rate) ? !over : back_in_normal(value);
+  if (normal) {
     if (!recovery_) {
       recovery_ = true;
       recovery_since_ns_ = now_ns;
@@ -69,6 +99,7 @@ void LimitDetector::reset() noexcept {
   active_ = false;
   candidate_ = false;
   recovery_ = false;
+  has_prev_ = false;
 }
 
 } // namespace ilrm::alarm

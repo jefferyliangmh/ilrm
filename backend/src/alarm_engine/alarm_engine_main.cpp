@@ -42,9 +42,11 @@ uint64_t now_ns() {
 struct AlarmRule {
   uint64_t id = 0;
   uint64_t point_id = 0;
-  std::string kind;            // high/highhigh/low/lowlow/discrete
+  std::string kind;            // high/highhigh/low/lowlow/discrete/deviation/rate
   double setpoint = 0.0;
   double deadband = 0.0;
+  double deviation_limit = 0.0; // 偏差限（deviation 用）
+  double rate_limit = 0.0;      // 变化率限（rate 用，单位/秒）
   uint64_t on_delay_ns = 0;
   uint64_t off_delay_ns = 0;
   int priority = 0;
@@ -106,7 +108,8 @@ std::vector<AlarmRule> load_rules_from_pg() {
   if (!g_pg) return rules;
   PGresult* res = PQexec(g_pg,
       "SELECT id, point_id, kind, setpoint, deadband, on_delay_ms, off_delay_ms, "
-      "priority, requires_ack, area, target_state FROM alarm_rule WHERE status='active' ORDER BY id");
+      "priority, requires_ack, area, target_state, deviation_limit, rate_limit "
+      "FROM alarm_rule WHERE status='active' ORDER BY id");
   if (!res || PQresultStatus(res) != PGRES_TUPLES_OK) { if (res) PQclear(res); return rules; }
   const int n = PQntuples(res);
   for (int i = 0; i < n; i++) {
@@ -119,6 +122,8 @@ std::vector<AlarmRule> load_rules_from_pg() {
     r.on_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 5))) * 1'000'000ULL;
     r.off_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 6))) * 1'000'000ULL;
     r.priority = std::atoi(PQgetvalue(res, i, 7));
+    r.deviation_limit = PQgetisnull(res, i, 11) ? 0.0 : std::atof(PQgetvalue(res, i, 11));
+    r.rate_limit = PQgetisnull(res, i, 12) ? 0.0 : std::atof(PQgetvalue(res, i, 12));
     r.requires_ack = (std::strcmp(PQgetvalue(res, i, 8), "t") == 0);
     r.area = PQgetisnull(res, i, 9) ? "" : PQgetvalue(res, i, 9);
     r.target_state = PQgetisnull(res, i, 10) ? 0 : std::atoi(PQgetvalue(res, i, 10));
@@ -150,9 +155,14 @@ int main() {
     LimitDetector::Config c;
     c.kind = (r.kind == "high") ? LimitKind::High :
              (r.kind == "highhigh") ? LimitKind::HighHigh :
-             (r.kind == "low") ? LimitKind::Low : LimitKind::LowLow;
+             (r.kind == "low") ? LimitKind::Low :
+             (r.kind == "lowlow") ? LimitKind::LowLow :
+             (r.kind == "deviation") ? LimitKind::Deviation :
+             (r.kind == "rate") ? LimitKind::Rate : LimitKind::High;
     c.setpoint = r.setpoint;
     c.deadband = r.deadband;
+    c.deviation_limit = r.deviation_limit;
+    c.rate_limit = r.rate_limit;
     c.on_delay_ns = r.on_delay_ns;
     c.off_delay_ns = r.off_delay_ns;
     rt[std::to_string(r.point_id) + ":" + r.kind].detector = LimitDetector(c);

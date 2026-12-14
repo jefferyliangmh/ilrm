@@ -119,6 +119,8 @@ CREATE TABLE IF NOT EXISTS alarm_rule (
   requires_ack BOOLEAN DEFAULT true,
   area TEXT,                     -- 责任区（SR-03 RBAC）
   target_state INT,              -- 离散量目标状态
+  deviation_limit DOUBLE PRECISION DEFAULT 0,  -- 偏差限（deviation 检测）
+  rate_limit DOUBLE PRECISION DEFAULT 0,       -- 变化率限（rate 检测，单位/秒）
   status TEXT NOT NULL DEFAULT 'active',  -- active 启用 / retired 作废
   created_at TIMESTAMPTZ DEFAULT now()
 );
