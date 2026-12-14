@@ -154,7 +154,24 @@ int main() {
                                             static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
     if (resp.reasonCode != MQTTREASONCODE_SUCCESS)
       std::fprintf(stderr, "NDATA 发布失败 reasonCode=%d\n", static_cast<int>(resp.reasonCode));
+    // DDATA：设备级数据（FR-UNS-01，Sparkplug 设备=边缘节点下子实体，数据与节点 NDATA 同批）
+    MQTTResponse dresp = MQTTClient_publish5(client, device_topic("DDATA").c_str(),
+                                             static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
+    if (dresp.reasonCode != MQTTREASONCODE_SUCCESS)
+      std::fprintf(stderr, "DDATA 发布失败 reasonCode=%d\n", static_cast<int>(dresp.reasonCode));
     std::this_thread::sleep_for(std::chrono::nanoseconds(sc.interval_ns));
+  }
+
+  // 断开前发 DDEATH（设备级死亡，FR-UNS-01）
+  {
+    Payload ddeath;
+    ddeath.seq = ++seq;
+    ddeath.timestamp = now_ms();
+    const std::string payload = ddeath.encode();
+    MQTTClient_deliveryToken dt;
+    MQTTProperties props = MQTTProperties_initializer;
+    MQTTClient_publish5(client, device_topic("DDEATH").c_str(),
+                         static_cast<int>(payload.size()), payload.data(), 0, 0, &props, &dt);
   }
 
   // 断开（触发 LWT 发布 NDEATH）
