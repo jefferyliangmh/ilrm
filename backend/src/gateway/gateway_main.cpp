@@ -495,6 +495,7 @@ public:
   ADD_METHOD_TO(ApiController::alarm_shelve, "/api/alarms/{id}/shelve", Post);
   ADD_METHOD_TO(ApiController::alarm_suppress, "/api/alarms/{id}/suppress", Post);
   ADD_METHOD_TO(ApiController::history, "/api/history", Get);
+  ADD_METHOD_TO(ApiController::history_export, "/api/history/export", Get);
   ADD_METHOD_TO(ApiController::audit_list, "/api/audit", Get);
   ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
   ADD_METHOD_TO(ApiController::stats, "/api/stats", Get);
@@ -1778,6 +1779,75 @@ public:
       for (size_t j = 0; j < plist.size(); j++) { if (j) body += ","; body += std::to_string(plist[j]); }
       body += "],\"rows\":[" + rows + "]}";
       respond(k200OK, body);
+    });
+  }
+
+  // 历史导出 CSV（FR-HIST-06）：?points=&from=&to=，返回 CSV（时间戳 + 各点值）
+  void history_export(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    const std::string points = req->getParameter("points");
+    const std::string from = req->getParameter("from");
+    const std::string to = req->getParameter("to");
+    std::vector<uint64_t> plist;
+    size_t start = 0;
+    while (start <= points.size()) {
+      const size_t comma = points.find(',', start);
+      const std::string tok = points.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+      if (!tok.empty()) plist.push_back(std::stoull(tok));
+      if (comma == std::string::npos) break;
+      start = comma + 1;
+    }
+    std::string in_list;
+    for (size_t i = 0; i < plist.size(); i++) { if (i) in_list += ","; in_list += std::to_string(plist[i]); }
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_TEXT_PLAIN);
+      r->setBody(body);
+      cb(r);
+    };
+    uint64_t from_ns = 0, to_ns = 0;
+    try { if (!from.empty()) from_ns = std::stoull(from); if (!to.empty()) to_ns = std::stoull(to); }
+    catch (...) { respond(k400BadRequest, "bad range"); return; }
+    const std::string sql = "SELECT CAST(ts AS LONG) AS ts, point_id, value_double, value_bool, value_long FROM samples "
+                            "WHERE point_id IN (" + in_list + ") AND ts >= " + std::to_string(from_ns / 1000ULL) +
+                            " AND ts <= " + std::to_string(to_ns / 1000ULL) + " ORDER BY ts";
+    auto client = HttpClient::newHttpClient("http://47.100.177.44:9000");
+    auto qreq = HttpRequest::newHttpRequest();
+    qreq->setMethod(Get);
+    qreq->setPath("/exec");
+    qreq->setParameter("query", sql);
+    client->sendRequest(qreq, [respond, plist](ReqResult result, const HttpResponsePtr& resp) {
+      if (result != ReqResult::Ok || !resp) { respond(k500InternalServerError, "query failed"); return; }
+      Json::Value root;
+      Json::CharReaderBuilder rb;
+      std::string errs;
+      std::istringstream ss(std::string(resp->getBody()));
+      if (!Json::parseFromStream(rb, ss, &root, &errs)) { respond(k500InternalServerError, "parse failed"); return; }
+      // CSV：首行 header（timestamp, point1, point2...），按 ts 归并
+      std::string csv = "timestamp";
+      for (const auto pid : plist) csv += ",p" + std::to_string(pid);
+      csv += "\n";
+      std::map<uint64_t, std::unordered_map<uint64_t, std::string>> by_ts;
+      if (root.isMember("dataset") && root["dataset"].isArray()) {
+        for (const auto& row : root["dataset"]) {
+          const uint64_t ts = row[0].asUInt64();
+          const uint64_t pid = row[1].asUInt64();
+          std::string v;
+          if (row[2].isNumeric()) v = row[2].asString();
+          else if (row[3].isBool()) v = row[3].asBool() ? "1" : "0";
+          else if (row[4].isNumeric()) v = std::to_string(row[4].asInt64());
+          by_ts[ts][pid] = v;
+        }
+      }
+      for (const auto& [ts, pmap] : by_ts) {
+        csv += std::to_string(ts);
+        for (const auto pid : plist) {
+          const auto it = pmap.find(pid);
+          csv += "," + (it != pmap.end() ? it->second : "");
+        }
+        csv += "\n";
+      }
+      respond(k200OK, csv);
     });
   }
 };

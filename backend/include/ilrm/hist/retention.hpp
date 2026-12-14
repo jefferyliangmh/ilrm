@@ -32,4 +32,26 @@ inline bool should_delete(uint64_t age_days, const RetentionPolicy& p) noexcept 
   return age_days > p.hour_days;
 }
 
+// FR-HIST-03：降采样桶内 Good 与非 Good 分开计数；桶含 Bad 不标全 Good。
+// 聚合值：Good 均值优先，否则最后值；聚合质量：全 Good 才 Good，否则 Uncertain/Bad。
+struct BucketAgg {
+  uint64_t good_count = 0;
+  uint64_t nongood_count = 0;
+  double good_sum = 0.0;
+  double last_value = 0.0;
+  int overall_quality = 2;  // 2=Good 1=Uncertain 0=Bad
+  bool has = false;
+
+  void add(double value, int quality) noexcept {
+    has = true;
+    if (quality == 2) { good_count++; good_sum += value; }
+    else { nongood_count++; overall_quality = (quality == 1 && overall_quality == 2) ? 1 : 0; }
+    last_value = value;
+  }
+  // 聚合值：Good 均值优先，否则最后值
+  [[nodiscard]] double value() const noexcept { return good_count ? good_sum / good_count : last_value; }
+  // 聚合质量：全 Good 才 Good
+  [[nodiscard]] int quality() const noexcept { return overall_quality; }
+};
+
 } // namespace ilrm::hist
