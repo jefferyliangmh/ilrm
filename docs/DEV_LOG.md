@@ -2,6 +2,16 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 审核说明整改（先收管道再做画面）
+- **① 质量+双时间戳+序列号穿过边界**：uns-edge Sparkplug 值 metric 带源时间(timestamp)+序列号(alias)+质量独立 metric；网关/hist-writer 解码读取（不再硬编码 Good）。
+- **② 归一化挂发布循环**：uns-edge 每点死区过滤(FR-FLOW-01)+缺源时间不冒充(FR-TIME-02)。
+- **③ SQL 参数化**：alarm-engine pg_insert_event + gateway alarm_insert_state 改 PQexecParams（禁字符串拼 SQL）。
+- **④ 安全默认值**：OPC UA 加密失败退出不回退 None；PG 口令/地址移环境变量(ILRM_PG_*)+start_env.ps1；MQTT 验服务端证书诚实标注需 nginx 终结(SECURITY_DEFAULTS.md)。
+- **⑤ 报表**：report_run 走 QuestDB 历史查询(FR-RPT-05)；ExcelJS 导出 xlsx(条件样式填充)。
+- **⑥ 发布纪律**：RELEASE_DISCIPLINE.md 诚实标注（画面草稿闭环，点表草稿+采集进程加载发布包待 4B）。
+- **⑦ 工程**：GitHub Actions 双平台 CI + Playwright 4 条 e2e 脚本。
+- **⑧ 追溯**：REQUIREMENT_TRACEABILITY_V2.md 三态追溯表 + KNOWN_LIMITATIONS.md（不得试运行）+ 删 3 个矛盾文档 + Syft SBOM 脚本。
+
 ## 2026-12-14 新版需求剩余项补全（第三轮）
 - **FR-HIST-04/07**：point.interpolation 插值策略字段 + 历史查询 truncated 截断标记 + downsample 删除超期样本+审计。
 - **FR-CFG-04/07**：/api/search 配置搜索（跨点/画面/报表）+ gfx_screen published_by/published_at 发布记录。
