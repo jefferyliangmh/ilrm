@@ -2,6 +2,16 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 细粒度功能深入补全
+- **FR-UX**：破坏性操作确认（ConfirmDialog 重复输入对象名，配置页作废统一走确认）+ 操作员/工程师双导航密度（模式切换）。
+- **FR-CFG-02**：/api/gfx/{id}/diff 草稿 vs 已发布绑定 pointId 增删统计。
+- **FR-RPT**：报表前端页面 ReportsView（列表/新建模板/执行/导出 CSV）+ 路由。
+- **FR-TREND-12**：趋势 PNG 导出（uPlot canvas 截图）。
+- **FR-ALARM-09**：docs/ALARM_PHILOSOPHY.md 报警哲理（ISA-18.2）。
+- **FR-HIST-03/06**：retention.hpp BucketAgg（Good/非Good 分开计数，桶含 Bad 不标全 Good）+ /api/history/export CSV。
+- **FR-ASSET-01**：ISA-95 六级资产层级（asset.level/parent_id/version + asset_version 表 + /api/assets + rename，改名版本+1 实测）。
+- **FR-UNS-01**：uns-edge 补 DDATA（每批同发设备级数据）+ DDEATH（断开发设备级死亡）；FR-ENG-04 仿真器确定性（base_time+LCG+reset）已实现。
+
 ## 2026-12-14 结构性缺失补全（轮番重构）
 - **报警生产细节**：报警引擎从 PG alarm_rule 表读规则（统一配置 CRUD）；FR-ALARM-08 首出（FirstOutTracker + alarm_event.first_out）；FR-ALARM-04 搁置到期（shelve_until_ns + 查询端自动解除）；FR-ALARM-06 洪水过滤（priority/area 参数）；FR-ALARM-05 设备抑制（/suppress 端点 + suppress_reason 可见）；FR-ALARM-10 声音（Web Audio 按优先级音调 + 班次静音）+ 优先级图标文本双编码。
 - **北向 OPC UA Server**（FR-ACQ-02）：opcua_server_readonly 已实现（Basic256Sha256 加密 300 点只读，验证运行于 4841）。
