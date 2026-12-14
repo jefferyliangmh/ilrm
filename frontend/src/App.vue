@@ -20,6 +20,19 @@ onMounted(() => {
   maintTimer = setInterval(check, 10000)  // 10s 轮询
 })
 onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
+
+// 快捷键帮助（FR-UX-08：快捷键界面内可查；Ctrl+K 或 ? 打开，Esc 关闭）
+const showHelp = ref(false)
+function onKey(e: KeyboardEvent) {
+  if (e.key === '?' || (e.ctrlKey && (e.key === 'k' || e.key === 'K'))) {
+    e.preventDefault()
+    showHelp.value = !showHelp.value
+  } else if (e.key === 'Escape') {
+    showHelp.value = false
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -43,8 +56,25 @@ onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
       <span class="conn" :class="{ stale: staleMs > 0 && !connected }">
         {{ connected ? '已连接' : `数据停滞 ${(staleMs / 1000).toFixed(1)} s` }}
       </span>
+      <button class="help-btn" @click="showHelp = !showHelp" title="快捷键帮助（Ctrl+K 或 ?）">?</button>
     </header>
     <main><RouterView /></main>
+
+    <!-- 快捷键帮助（FR-UX-08） -->
+    <div v-if="showHelp" class="help-overlay" @click.self="showHelp = false">
+      <div class="help-panel" role="dialog" aria-label="快捷键帮助">
+        <h4>快捷键帮助</h4>
+        <table>
+          <tr><td>?</td><td>打开/关闭本帮助</td></tr>
+          <tr><td>Enter</td><td>确认选中报警</td></tr>
+          <tr><td>S</td><td>搁置选中报警</td></tr>
+          <tr><td>Ctrl+0</td><td>组态编辑器适应画面</td></tr>
+          <tr><td>Ctrl+Z / Ctrl+Shift+Z</td><td>组态编辑器撤销/重做</td></tr>
+          <tr><td>Esc</td><td>关闭</td></tr>
+        </table>
+        <button @click="showHelp = false">关闭</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -53,4 +83,9 @@ onBeforeUnmount(() => { if (maintTimer) clearInterval(maintTimer) })
   background: #f6d9a0; color: #6b4a00; font-weight: 600;
   padding: 6px 16px; text-align: center; font-size: 14px;
 }
+.help-btn { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; width: 28px; height: 28px; }
+.help-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.help-panel { background: var(--panel); padding: 20px; border-radius: 8px; min-width: 360px; }
+.help-panel table { margin: 10px 0; }
+.help-panel td { padding: 4px 10px; }
 </style>
