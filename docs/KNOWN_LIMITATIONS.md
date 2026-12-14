@@ -16,7 +16,7 @@
 
 ## 三、工程与周边
 9. **GoogleTest**：当前自研 mini_test；未迁移 GoogleTest。
-10. **Playwright**：测试脚本已写，浏览器未安装执行。
+10. **Playwright**：4 条 e2e 中「快照到达/停滞时长」通过；「越权确认/回放横幅」因网关偶发退出（WS 断开时 Drogon WebSocket 竞态，ERR_CONNECTION_REFUSED）未稳定通过。网关退出偶发，6 次手动 WS 断开未复现，需进一步定位（Drogon WebSocket 断开回调竞态）。
 11. **SBOM**：docs/SBOM.md 手写且含过时条目（PixiJS/iceoryx2），待 Syft 生成。
 12. **CI**：GitHub Actions workflow 已写，未在仓库验证通过。
 
