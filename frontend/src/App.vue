@@ -33,6 +33,23 @@ function onKey(e: KeyboardEvent) {
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
+// FR-UX-13 操作员/工程师同前端两种导航密度
+const mode = ref<'operator' | 'engineer'>('operator')
+const navLinks = [
+  { to: '/', label: '概览', engineerOnly: false },
+  { to: '/realtime', label: '实时值', engineerOnly: false },
+  { to: '/trend', label: '趋势', engineerOnly: false },
+  { to: '/gfx', label: '组态', engineerOnly: false },
+  { to: '/workspace', label: '同屏', engineerOnly: false },
+  { to: '/alarms', label: '报警', engineerOnly: false },
+  { to: '/gfx-editor', label: '编辑器', engineerOnly: true },
+  { to: '/config', label: '配置', engineerOnly: true },
+  { to: '/audit', label: '审计', engineerOnly: true },
+  { to: '/health', label: '系统健康', engineerOnly: true },
+  { to: '/ops', label: '运维台', engineerOnly: true },
+]
+const visibleLinks = computed(() => mode.value === 'engineer' ? navLinks : navLinks.filter((l) => !l.engineerOnly))
 </script>
 
 <template>
@@ -41,21 +58,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <header class="topbar">
       <span class="brand">ILRM 工业实时监控</span>
       <nav>
-        <RouterLink to="/">概览</RouterLink>
-        <RouterLink to="/realtime">实时值</RouterLink>
-        <RouterLink to="/trend">趋势</RouterLink>
-        <RouterLink to="/gfx">组态</RouterLink>
-        <RouterLink to="/workspace">同屏</RouterLink>
-        <RouterLink to="/alarms">报警</RouterLink>
-        <RouterLink to="/gfx-editor">编辑器</RouterLink>
-        <RouterLink to="/config">配置</RouterLink>
-        <RouterLink to="/audit">审计</RouterLink>
-        <RouterLink to="/health">系统健康</RouterLink>
-        <RouterLink to="/ops">运维台</RouterLink>
+        <RouterLink v-for="l in visibleLinks" :key="l.to" :to="l.to">{{ l.label }}</RouterLink>
       </nav>
       <span class="conn" :class="{ stale: staleMs > 0 && !connected }">
         {{ connected ? '已连接' : `数据停滞 ${(staleMs / 1000).toFixed(1)} s` }}
       </span>
+      <select v-model="mode" class="mode" title="导航密度（FR-UX-13）">
+        <option value="operator">操作员</option>
+        <option value="engineer">工程师</option>
+      </select>
       <button class="help-btn" @click="showHelp = !showHelp" title="快捷键帮助（Ctrl+K 或 ?）">?</button>
     </header>
     <main><RouterView /></main>
@@ -84,6 +95,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding: 6px 16px; text-align: center; font-size: 14px;
 }
 .help-btn { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; width: 28px; height: 28px; }
+.mode { padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
 .help-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; z-index: 100; }
 .help-panel { background: var(--panel); padding: 20px; border-radius: 8px; min-width: 360px; }
 .help-panel table { margin: 10px 0; }
