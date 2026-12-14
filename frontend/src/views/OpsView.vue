@@ -64,6 +64,9 @@ onMounted(() => { refresh(); loadLogs() })
           <tr><td>证书剩余天数</td><td>{{ ops.certDays }} 天</td></tr>
           <tr><td>时间偏差（FR-TIME-04）</td><td>{{ ops.timeDriftMs }} ms</td></tr>
           <tr><td>磁盘剩余（FR-OPS-10）</td><td>{{ ops.diskFreeGB >= 0 ? ops.diskFreeGB + ' GB' : '—' }}</td></tr>
+          <tr><td>消息到达率（FR-OBS-01）</td><td>{{ ops.msgRate }} 条/周期</td></tr>
+          <tr><td>广播队列深度</td><td>{{ ops.queueDepth }}</td></tr>
+          <tr><td>丢弃计数（FR-FLOW-03）</td><td :class="ops.dropCount > 0 ? 'down' : ''">{{ ops.dropCount }}</td></tr>
         </table>
       </div>
 

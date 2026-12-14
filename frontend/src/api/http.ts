@@ -34,6 +34,10 @@ export interface OpsResponse {
   certDays: number
   timeDriftMs: number
   diskFreeGB: number
+  msgRate: number
+  queueDepth: number
+  dropCount: number
+  restartCount: number
   points: number
   wsClients: number
   sessions: { peer: string; connectedAtNs: number }[]

@@ -37,6 +37,7 @@
 #include "ilrm/common/sample.hpp"
 #include "ilrm/audit/audit.hpp"
 #include "ilrm/security/cert_expiry.hpp"
+#include "ilrm/time/clock.hpp"
 #include "ilrm/security/jwt_verify.hpp"
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sparkplug/sparkplug.hpp"
@@ -331,6 +332,8 @@ std::atomic<bool> g_bcast_stop{false};
 std::atomic<uint64_t> g_msg_count{0};
 std::atomic<uint64_t> g_msg_count_prev{0};
 std::atomic<uint64_t> g_drop_count{0};
+// FR-TIME-05 时钟步跳监测（/api/ops 周期观察，检测 >1s 的时钟跳变）
+ilrm::time::ClockMonitor g_clock;
 
 void bcast_thread_fn() {
   while (!g_bcast_stop.load()) {
@@ -1830,6 +1833,7 @@ public:
         ",\"queueDepth\":" + std::to_string(g_bcast_q.size()) +
         ",\"dropCount\":" + std::to_string(g_drop_count.load()) +
         ",\"restartCount\":1" +
+        ",\"clockJump\":" + std::to_string(static_cast<int>(g_clock.observe(now_ns()))) +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"sessions\":[";
