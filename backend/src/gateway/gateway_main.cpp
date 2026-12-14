@@ -131,19 +131,26 @@ bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_n
 
 // 报警状态迁移：INSERT 一条事件日志（append-only，FR-ALARM-07 幂等键 = point_id+kind+occurred_at_ns）
 // shelve_until_ns：搁置到期时间（0=不搁置）；suppress_reason：FR-ALARM-05 设备/运行抑制原因（可见）
+// 用 PQexecParams 参数化（SR-05/17.4：禁止字符串拼 SQL）
 void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state,
                         const std::string& area, uint64_t shelve_until_ns = 0, const std::string& suppress_reason = "") {
   if (!g_pg) return;
-  char sql[600];
-  const std::string shelve = shelve_until_ns ? std::to_string(shelve_until_ns) : "NULL";
-  const std::string reason = suppress_reason.empty() ? "NULL" : ("'" + suppress_reason + "'");
-  std::snprintf(sql, sizeof sql,
+  char spid[32], sprio[8], socc[32];
+  std::snprintf(spid, sizeof spid, "%llu", static_cast<unsigned long long>(pid));
+  std::snprintf(sprio, sizeof sprio, "%d", prio);
+  std::snprintf(socc, sizeof socc, "%llu", static_cast<unsigned long long>(occ_ns));
+  const char* sarea = area.empty() ? nullptr : area.c_str();
+  const char* sreason = suppress_reason.empty() ? nullptr : suppress_reason.c_str();
+  std::string shelve_buf;
+  const char* sshelve = nullptr;
+  if (shelve_until_ns) { shelve_buf = std::to_string(shelve_until_ns); sshelve = shelve_buf.c_str(); }
+  const char* paramValues[8] = { spid, kind.c_str(), sprio, socc, state, sarea, sshelve, sreason };
+  const int paramLengths[8] = {0,0,0,0,0,0,0,0};
+  const int paramFormats[8] = {0,0,0,0,0,0,0,0};
+  PGresult* res = PQexecParams(g_pg,
       "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, shelve_until_ns, suppress_reason) "
-      "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %s, %s)",
-      static_cast<unsigned long long>(pid), kind.c_str(), prio,
-      static_cast<unsigned long long>(occ_ns), state, area.c_str(),
-      shelve.c_str(), reason.c_str());
-  PGresult* res = PQexec(g_pg, sql);
+      "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      8, nullptr, paramValues, paramLengths, paramFormats, 0);
   if (res) PQclear(res);
 }
 

@@ -75,16 +75,23 @@ bool pg_connect() {
 }
 
 // 报警事件日志（append-only）：每次状态迁移 INSERT 一条（含责任区 area 供 SR-03 过滤、first_out 供 FR-ALARM-08）
+// 用 PQexecParams 参数化（SR-05/17.4：禁止字符串拼 SQL，防注入）
 void pg_insert_event(const AlarmRule& r, uint64_t occurred_at_ns, State s, bool first_out = false) {
   if (!g_pg) return;
-  char sql[512];
-  std::snprintf(sql, sizeof sql,
+  char pid[32], prio[8], occ[32];
+  std::snprintf(pid, sizeof pid, "%llu", static_cast<unsigned long long>(r.point_id));
+  std::snprintf(prio, sizeof prio, "%d", r.priority);
+  std::snprintf(occ, sizeof occ, "%llu", static_cast<unsigned long long>(occurred_at_ns));
+  const char* state_str = to_string(s);
+  const char* area = r.area.empty() ? nullptr : r.area.c_str();
+  const char* fo = first_out ? "t" : "f";
+  const char* paramValues[7] = { pid, r.kind.c_str(), prio, occ, state_str, area, fo };
+  const int paramLengths[7] = {0,0,0,0,0,0,0};
+  const int paramFormats[7] = {0,0,0,0,0,0,0};
+  PGresult* res = PQexecParams(g_pg,
       "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, first_out) "
-      "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %s)",
-      static_cast<unsigned long long>(r.point_id), r.kind.c_str(), r.priority,
-      static_cast<unsigned long long>(occurred_at_ns), to_string(s), r.area.c_str(),
-      first_out ? "true" : "false");
-  PGresult* res = PQexec(g_pg, sql);
+      "VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      7, nullptr, paramValues, paramLengths, paramFormats, 0);
   if (res) PQclear(res);
 }
 
