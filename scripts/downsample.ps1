@@ -28,3 +28,12 @@ Write-Host "[downsample] 1h→1d（$HourDays 天前）：$r3"
 # 5. 统计
 $cnt = Exec-Q "SELECT count() FROM samples_1m"
 Write-Host "[downsample] samples_1m 行数：$cnt"
+
+# 6. 物理删除超期原始样本（FR-HIST-07：超过 hour_days 的原始样本降采样后删除；非操作员功能，审计记录）
+$del = Exec-Q "DELETE FROM samples WHERE ts < dateadd('d', -$HourDays, now())"
+Write-Host "[downsample] 删除超期原始样本（$HourDays 天前）：$del"
+
+# 7. 审计：写降采样/删除记录（append-only 日志）
+$auditLine = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') downsample rawDays=$RawDays minuteDays=$MinuteDays hourDays=$HourDays deleted=$del"
+$auditLine | Add-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'build\logs\downsample_audit.log')
+Write-Host "[downsample] 审计已记录"

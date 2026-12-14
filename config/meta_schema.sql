@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS point (
   raw_high DOUBLE PRECISION,
   eng_low DOUBLE PRECISION,
   eng_high DOUBLE PRECISION,
+  interpolation TEXT NOT NULL DEFAULT 'none',  -- FR-QUAL-04/FR-HIST-04 插值策略：none/step/linear（查询时）
   status TEXT NOT NULL DEFAULT 'active',  -- active 启用 / retired 作废（FR-CFG-01）
   created_at TIMESTAMPTZ DEFAULT now()
 );

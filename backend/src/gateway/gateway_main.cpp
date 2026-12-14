@@ -1849,7 +1849,9 @@ public:
       }
       std::string body = "{\"points\":[";
       for (size_t j = 0; j < plist.size(); j++) { if (j) body += ","; body += std::to_string(plist[j]); }
-      body += "],\"rows\":[" + rows + "]}";
+      // FR-HIST-04 截断标记：结果时间点数超上限时 truncated=true（前端提示查询窗口过大）
+      body += "],\"truncated\":" + std::string(by_ts.size() > 10000 ? "true" : "false") +
+              ",\"rows\":[" + rows + "]}";
       respond(k200OK, body);
     });
   }
