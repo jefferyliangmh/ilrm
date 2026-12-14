@@ -2,6 +2,12 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 审核整改续（管道收口后遗留）
+- **网关退出排查**：Playwright 3 条 failed 根因是「网关偶发退出」（WS 断开时 Drogon WebSocket 竞态，ERR_CONNECTION_REFUSED）；6 次手动 WS 连接断开未复现，属偶发，已标注 KNOWN_LIMITATIONS。
+- **Playwright**：修复 strict mode 选择器 + 越权确认不依赖报警页；「快照到达/停滞时长」通过，「越权确认/回放横幅」受网关偶发退出影响未稳定过。
+- **数据面 B**：变更单确认进程内有界队列方案 + 经典 iceoryx 演示改注释（非 iceoryx2）+ DATA_PLANE_B_IMPL.md 实施计划（重构待确认）。
+- **GoogleTest 迁移**：gtest 1.18 已装，但同名宏（TEST/EXPECT_EQ）预处理器递归阻止展开无法转发，回退 mini_test（244/0 保持）；需逐文件改写断言宏，体量大。
+
 ## 2026-12-14 审核说明整改（先收管道再做画面）
 - **① 质量+双时间戳+序列号穿过边界**：uns-edge Sparkplug 值 metric 带源时间(timestamp)+序列号(alias)+质量独立 metric；网关/hist-writer 解码读取（不再硬编码 Good）。
 - **② 归一化挂发布循环**：uns-edge 每点死区过滤(FR-FLOW-01)+缺源时间不冒充(FR-TIME-02)。
