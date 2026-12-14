@@ -502,6 +502,7 @@ public:
   ADD_METHOD_TO(ApiController::gfx_retire, "/api/gfx/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::gfx_copy, "/api/gfx/{id}/copy", Post);
   ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
+  ADD_METHOD_TO(ApiController::gfx_validate, "/api/gfx/{id}/validate", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
@@ -940,6 +941,50 @@ public:
     if (res && PQntuples(res) > 0) respond(k200OK, PQgetvalue(res, 0, 0));
     else respond(k200OK, "{\"cells\":[]}");
     if (res) PQclear(res);
+  }
+
+  // 画面发布前校验（FR-CFG-06）：检查画面绑定的 pointId 是否存在于 point 表，返回缺失列表
+  void gfx_validate(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "SELECT screen_json FROM gfx_screen WHERE id=%llu",
+        static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (!res || PQntuples(res) == 0) { if (res) PQclear(res); respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    const std::string json = PQgetvalue(res, 0, 0);
+    PQclear(res);
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(json);
+    std::vector<uint64_t> missing;
+    if (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("cells")) {
+      for (const auto& cell : root["cells"]) {
+        if (!cell.isMember("data") || !cell["data"].isMember("pointId")) continue;
+        const uint64_t pid = cell["data"]["pointId"].asUInt64();
+        if (pid == 0) continue;
+        char q[128];
+        std::snprintf(q, sizeof q, "SELECT 1 FROM point WHERE id=%llu", static_cast<unsigned long long>(pid));
+        PGresult* pr = PQexec(g_pg, q);
+        const bool exists = (pr && PQntuples(pr) > 0);
+        if (pr) PQclear(pr);
+        if (!exists) missing.push_back(pid);
+      }
+    }
+    std::string body = "{\"ok\":" + std::string(missing.empty() ? "true" : "false") + ",\"missing\":[";
+    for (size_t i = 0; i < missing.size(); i++) {
+      if (i) body += ",";
+      body += std::to_string(missing[i]);
+    }
+    body += "]}";
+    respond(k200OK, body);
   }
 
   // 画面作废/恢复（FR-CFG-01 作废非物理删除，可恢复）
