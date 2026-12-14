@@ -70,7 +70,12 @@ struct DiscreteRuntime {
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
-  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require");
+  // SR-01/17.10 安全默认值：口令从环境变量读
+  const char* pass = std::getenv("ILRM_PG_PASSWORD");
+  if (!pass) { std::fprintf(stderr, "[alarm-engine] 缺 ILRM_PG_PASSWORD 环境变量\n"); return false; }
+  const char* host = std::getenv("ILRM_PG_HOST"); if (!host) host = "47.100.177.44";
+  const std::string conn = std::string("host=") + host + " port=5432 dbname=ilrm user=ilrm password=" + pass + " sslmode=require";
+  g_pg = PQconnectdb(conn.c_str());
   return g_pg && PQstatus(g_pg) == CONNECTION_OK;
 }
 
@@ -165,8 +170,8 @@ int main() {
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
-  ssl.enableServerCertAuth = 0;
-  ssl.trustStore = nullptr;
+  ssl.enableServerCertAuth = 1;
+  ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
   ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;

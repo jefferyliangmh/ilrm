@@ -48,8 +48,8 @@ void mqtt_thread_fn() {
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
-  ssl.enableServerCertAuth = 0;
-  ssl.trustStore = nullptr;
+  ssl.enableServerCertAuth = 1;
+  ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
   ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;
@@ -104,8 +104,10 @@ int main() {
   if (cert.length == 0 || key.length == 0 ||
       UA_ServerConfig_setDefaultWithSecurityPolicies(cfg, 4841, &cert, &key,
           &ca, 1, &empty, 0, &empty, 0) != UA_STATUSCODE_GOOD) {
-    std::fprintf(stderr, "[opcua-srv] 加密配置失败，回退无加密\n");
-    UA_ServerConfig_setDefault(cfg);
+    // SR-01/17.10 安全默认值：加密失败直接退出，不得回退 None
+    std::fprintf(stderr, "[opcua-srv] 加密配置失败，退出（禁止回退 None）\n");
+    UA_Server_delete(server);
+    return 1;
   } else {
     std::fprintf(stderr, "[opcua-srv] 加密已启用（Basic256Sha256 + SignAndEncrypt）\n");
   }

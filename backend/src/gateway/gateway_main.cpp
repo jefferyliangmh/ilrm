@@ -89,8 +89,16 @@ ilrm::audit::AuditLog g_audit;
 PGconn* g_pg = nullptr;
 
 bool pg_connect() {
+  // SR-01/17.10 安全默认值：口令/地址从环境变量读，不写死源码
+  const char* host = std::getenv("ILRM_PG_HOST"); if (!host) host = "47.100.177.44";
+  const char* port = std::getenv("ILRM_PG_PORT"); if (!port) port = "5432";
+  const char* user = std::getenv("ILRM_PG_USER"); if (!user) user = "ilrm";
+  const char* pass = std::getenv("ILRM_PG_PASSWORD");
+  if (!pass) { std::fprintf(stderr, "[gw] 缺 ILRM_PG_PASSWORD 环境变量（安全默认值禁止写死口令）\n"); return false; }
   // sslmode=require（SR-01：PostgreSQL 加密）；connect_timeout/statement_timeout 防网络抖动阻塞 Drogon 线程
-  g_pg = PQconnectdb("host=47.100.177.44 port=5432 dbname=ilrm user=ilrm password=ilrm_dev_password sslmode=require connect_timeout=10 options='-c statement_timeout=5000'");
+  const std::string conn = std::string("host=") + host + " port=" + port + " dbname=ilrm user=" + user +
+      " password=" + pass + " sslmode=require connect_timeout=10 options='-c statement_timeout=5000'";
+  g_pg = PQconnectdb(conn.c_str());
   if (!g_pg || PQstatus(g_pg) != CONNECTION_OK) return false;
   std::fprintf(stderr, "[gw] PostgreSQL SSL: %s\n", PQsslInUse(g_pg) ? "已加密" : "未加密");
   return true;
@@ -443,8 +451,8 @@ void mqtt_thread_fn() {
   conn.cleansession = 1;
   conn.keepAliveInterval = 20;
   MQTTClient_SSLOptions ssl = MQTTClient_SSLOptions_initializer;
-  ssl.enableServerCertAuth = 0;
-  ssl.trustStore = nullptr;
+  ssl.enableServerCertAuth = 1;
+  ssl.trustStore = "D:/RW/ilrm/config/certs/ca.crt";
   ssl.keyStore = "D:/RW/ilrm/config/certs/client.crt";
   ssl.privateKey = "D:/RW/ilrm/config/certs/client.key";
   conn.ssl = &ssl;
