@@ -201,9 +201,23 @@ int main() {
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
       // 样本源时间（纳秒）：优先用 Sparkplug 消息时间戳，缺省回退到当前时间（FR-TIME-02 源时间语义）
       const uint64_t ts_ns = (p.timestamp ? p.timestamp : now_ns() / 1'000'000ULL) * 1'000'000ULL;
+      // 先收集质量（name+"/quality" → point_id → quality 0/1/2）
+      std::unordered_map<uint64_t, uint8_t> qmap;
       for (const auto& m : p.metrics) {
-        const uint64_t pid = sim::point_id_of(m.name);
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) {
+          const uint64_t qpid = sim::point_id_of(nm.substr(0, nm.size() - 8));
+          if (qpid) qmap[qpid] = static_cast<uint8_t>(m.int_value);
+        }
+      }
+      for (const auto& m : p.metrics) {
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) continue;
+        const uint64_t pid = sim::point_id_of(nm);
         if (pid == 0) continue;
+        // FR-ALARM-01 质量变坏不进过程越限：Bad 样本跳过限值检测（质量变坏由独立质量报警处理）
+        const auto qit = qmap.find(pid);
+        if (qit != qmap.end() && qit->second == 0) continue;
 
         // 离散量检测（FR-ALARM-01 离散进入某一状态）：bool == target_state 触发/恢复
         if (m.kind == Metric::Kind::Bool) {

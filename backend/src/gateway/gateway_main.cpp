@@ -626,9 +626,17 @@ public:
           const char* state = PQgetvalue(res, i, 4);
           const std::string st(state);
           if (st != "UNACK" && st != "ACKED" && st != "SHELVED" && st != "RTNUN") continue;
-          // FR-ALARM-04 到期搁置自动解除：SHELVED 且 shelve_until_ns 已过 → 不返回（视为恢复）
+          // FR-ALARM-04 到期搁置自动解除：SHELVED 且 shelve_until_ns 已过 → 调用 step() 在到期时刻转移（INSERT UNACK 事件），而非查询端改状态
           if (st == "SHELVED" && !PQgetisnull(res, i, 8) &&
-              static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 8))) < now) continue;
+              static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 8))) < now) {
+            const uint64_t spid = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 1)));
+            const std::string skind = PQgetvalue(res, i, 2);
+            const uint64_t socc = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 5)));
+            const int sprio = std::atoi(PQgetvalue(res, i, 3));
+            const std::string sarea = PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6);
+            alarm_insert_state(spid, skind, socc, sprio, "UNACK", sarea);  // 到期解除：状态机转移到 UNACK
+            continue;
+          }
           // FR-ALARM-06 洪水过滤：只返回优先级 ≤ maxPriority（数字越小越优先）
           if (std::atoi(PQgetvalue(res, i, 3)) > maxPriority) continue;
           // 责任区过滤（SR-03 RBAC）
