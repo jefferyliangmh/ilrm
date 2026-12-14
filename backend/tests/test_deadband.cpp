@@ -7,7 +7,7 @@ using namespace ilrm::normalize;
 using namespace ilrm;
 
 TEST(first_sample_always_publishes) {
-  Deadband d({});
+  Deadband d;
   EXPECT(d.should_publish(1.0, s_to_ns(0), /*first=*/false));
 }
 

@@ -15,6 +15,7 @@ struct DeadbandConfig {
 
 class Deadband {
 public:
+  Deadband() noexcept = default;  // 默认构造（用于容器）
   explicit Deadband(DeadbandConfig cfg) noexcept : cfg_(cfg) {}
 
   // 是否应发布该值。first 表示首次样本（必须发布）。

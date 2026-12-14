@@ -14,6 +14,10 @@
 #include "ilrm/sim/simulator.hpp"
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sparkplug/sparkplug.hpp"
+#include "ilrm/normalize/deadband.hpp"
+
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace ilrm;
 using namespace ilrm::sim;
@@ -61,6 +65,16 @@ int main() {
           std::chrono::system_clock::now().time_since_epoch()).count());
   sc.points = make_demo_points(300);
   Simulator sim(sc);
+
+  // 归一化发布死区（FR-FLOW-01）：每点一个 Deadband，演示配置绝对死区=0（全发布），生产由点表配置
+  std::unordered_map<uint64_t, ilrm::normalize::Deadband> deadbands;
+  for (const auto& pt : sc.points) {
+    ilrm::normalize::DeadbandConfig dc;
+    dc.absolute = 0.0;                    // 演示无死区；生产按点表 absolute/relative 配置
+    dc.relative_fraction = 0.0;
+    dc.span = 1.0;
+    deadbands.emplace(pt.point_id, ilrm::normalize::Deadband(dc));
+  }
 
   MQTTClient client;
   int rc = MQTTClient_create(&client, address.c_str(), client_id.c_str(),
@@ -135,15 +149,23 @@ int main() {
   }
 
   uint64_t seq = 0;
+  std::unordered_set<uint64_t> published_once;  // 记录已发布过的点（死区首次必发）
   while (!g_stop) {
     Payload data;
     data.seq = ++seq;
     for (const auto& s : sim.step()) {
+      // 归一化发布前：死区过滤（FR-FLOW-01，首次必发）+ 缺源时间标记（FR-TIME-02）
+      const bool first = (published_once.find(s.point_id) == published_once.end());
+      const double v = (static_cast<ValueType>(s.value_type) == ValueType::Bool)
+          ? (s.value_bool ? 1.0 : 0.0) : s.value_double;
+      if (!deadbands[s.point_id].should_publish(v, s.ingress_ts_ns, first)) continue;  // 死区不发布
+      published_once.insert(s.point_id);
+      const bool src_valid = (s.source_ts_ns != 0);
       data.timestamp = s.ingress_ts_ns / 1'000'000ULL;  // Payload 时间 = 入口时间
       // 值 metric：timestamp = 源时间（FR-TIME-01 双时间戳穿过边界），alias = 序列号（补传去重键）
       Metric m;
       m.name = point_name(s.point_id);
-      m.timestamp = s.source_ts_ns / 1'000'000ULL;      // 源时间（毫秒）
+      m.timestamp = (src_valid ? s.source_ts_ns : 0) / 1'000'000ULL;  // 缺源时间=0 不冒充（FR-TIME-02）
       m.alias = s.sequence;                              // 序列号
       if (static_cast<ValueType>(s.value_type) == ValueType::Bool) {
         m.datatype = DataType::Boolean; m.kind = Metric::Kind::Bool; m.boolean_value = s.value_bool != 0;
