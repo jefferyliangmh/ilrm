@@ -19,6 +19,7 @@
 
 #include "ilrm/alarm/limit_detector.hpp"
 #include "ilrm/alarm/state_machine.hpp"
+#include "ilrm/alarm/first_out.hpp"
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sparkplug/sparkplug.hpp"
 
@@ -37,8 +38,9 @@ uint64_t now_ns() {
           std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
-// 报警规则（来自 alarm_config.json）
+// 报警规则（来自 PG alarm_rule 表，与后台配置 CRUD 统一）
 struct AlarmRule {
+  uint64_t id = 0;
   uint64_t point_id = 0;
   std::string kind;            // high/highhigh/low/lowlow/discrete
   double setpoint = 0.0;
@@ -49,6 +51,7 @@ struct AlarmRule {
   bool requires_ack = true;
   std::string area;
   int target_state = 0;        // 离散量目标状态
+  bool first_out = false;      // FR-ALARM-08 首出可选属性
 };
 
 // 运行时状态（每个「点 × 规则」一份）：检测器 + 状态机记录
@@ -71,44 +74,45 @@ bool pg_connect() {
   return g_pg && PQstatus(g_pg) == CONNECTION_OK;
 }
 
-// 报警事件日志（append-only）：每次状态迁移 INSERT 一条（含责任区 area，供 SR-03 责任区 RBAC 过滤）
-void pg_insert_event(const AlarmRule& r, uint64_t occurred_at_ns, State s) {
+// 报警事件日志（append-only）：每次状态迁移 INSERT 一条（含责任区 area 供 SR-03 过滤、first_out 供 FR-ALARM-08）
+void pg_insert_event(const AlarmRule& r, uint64_t occurred_at_ns, State s, bool first_out = false) {
   if (!g_pg) return;
   char sql[512];
   std::snprintf(sql, sizeof sql,
-      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) "
-      "VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
+      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, first_out) "
+      "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %s)",
       static_cast<unsigned long long>(r.point_id), r.kind.c_str(), r.priority,
-      static_cast<unsigned long long>(occurred_at_ns), to_string(s), r.area.c_str());
+      static_cast<unsigned long long>(occurred_at_ns), to_string(s), r.area.c_str(),
+      first_out ? "true" : "false");
   PGresult* res = PQexec(g_pg, sql);
   if (res) PQclear(res);
 }
 
-// 加载报警配置
-std::vector<AlarmRule> load_rules(const char* path) {
+// 从 PG alarm_rule 表加载报警规则（替代 alarm_config.json，统一后台配置 CRUD；FR-CFG 报警域）
+std::vector<AlarmRule> load_rules_from_pg() {
   std::vector<AlarmRule> rules;
-  std::ifstream f(path);
-  if (!f) { std::fprintf(stderr, "[alarm-engine] 报警配置缺失 %s\n", path); return rules; }
-  std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-  Json::CharReaderBuilder rb;
-  Json::Value root;
-  std::string errs;
-  std::istringstream js(json);
-  if (!Json::parseFromStream(rb, js, &root, &errs)) return rules;
-  for (const auto& a : root["alarms"]) {
+  if (!g_pg) return rules;
+  PGresult* res = PQexec(g_pg,
+      "SELECT id, point_id, kind, setpoint, deadband, on_delay_ms, off_delay_ms, "
+      "priority, requires_ack, area, target_state FROM alarm_rule WHERE status='active' ORDER BY id");
+  if (!res || PQresultStatus(res) != PGRES_TUPLES_OK) { if (res) PQclear(res); return rules; }
+  const int n = PQntuples(res);
+  for (int i = 0; i < n; i++) {
     AlarmRule r;
-    r.point_id = a["point_id"].asUInt64();
-    r.kind = a["kind"].asString();
-    r.setpoint = a.get("setpoint", 0.0).asDouble();
-    r.deadband = a.get("deadband", 0.0).asDouble();
-    r.on_delay_ns = static_cast<uint64_t>(a.get("on_delay_ms", 0).asInt64()) * 1'000'000ULL;
-    r.off_delay_ns = static_cast<uint64_t>(a.get("off_delay_ms", 0).asInt64()) * 1'000'000ULL;
-    r.priority = a.get("priority", 0).asInt();
-    r.requires_ack = a.get("requires_ack", true).asBool();
-    r.area = a.get("area", "").asString();
-    r.target_state = a.get("target_state", 0).asInt();
+    r.id = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 0)));
+    r.point_id = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 1)));
+    r.kind = PQgetvalue(res, i, 2);
+    r.setpoint = PQgetisnull(res, i, 3) ? 0.0 : std::atof(PQgetvalue(res, i, 3));
+    r.deadband = PQgetisnull(res, i, 4) ? 0.0 : std::atof(PQgetvalue(res, i, 4));
+    r.on_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 5))) * 1'000'000ULL;
+    r.off_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 6))) * 1'000'000ULL;
+    r.priority = std::atoi(PQgetvalue(res, i, 7));
+    r.requires_ack = (std::strcmp(PQgetvalue(res, i, 8), "t") == 0);
+    r.area = PQgetisnull(res, i, 9) ? "" : PQgetvalue(res, i, 9);
+    r.target_state = PQgetisnull(res, i, 10) ? 0 : std::atoi(PQgetvalue(res, i, 10));
     rules.push_back(std::move(r));
   }
+  PQclear(res);
   return rules;
 }
 
@@ -120,11 +124,11 @@ int main() {
   std::signal(SIGTERM, on_signal);
 #endif
 
-  // 1. 报警配置 + PostgreSQL
-  const std::vector<AlarmRule> rules = load_rules("D:/RW/ilrm/config/alarm_config.json");
-  std::fprintf(stderr, "[alarm-engine] 加载 %zu 条报警规则\n", rules.size());
+  // 1. PostgreSQL 连接（报警规则从 alarm_rule 表读，与后台配置 CRUD 统一）
+  if (!pg_connect()) std::fprintf(stderr, "[alarm-engine] PostgreSQL 连接失败（无规则，不运行）\n");
+  const std::vector<AlarmRule> rules = load_rules_from_pg();
+  std::fprintf(stderr, "[alarm-engine] 加载 %zu 条报警规则（PG alarm_rule）\n", rules.size());
   if (rules.empty()) return 1;
-  if (!pg_connect()) std::fprintf(stderr, "[alarm-engine] PostgreSQL 连接失败（事件不入库）\n");
 
   // 2. 初始化运行时：模拟量（LimitDetector + Record）+ 离散量（DiscreteRuntime）
   std::unordered_map<std::string, Runtime> rt;        // 模拟量：键 = point_id:kind
@@ -141,6 +145,10 @@ int main() {
     c.off_delay_ns = r.off_delay_ns;
     rt[std::to_string(r.point_id) + ":" + r.kind].detector = LimitDetector(c);
   }
+
+  // 首出追踪（FR-ALARM-08）：时间窗口内最早进入活跃态的报警标记为「首出」（根因）
+  FirstOutTracker fot;
+  constexpr uint64_t kFirstOutWindowNs = 60ULL * 1'000'000'000ULL;  // 60s 首出窗口
 
   // 3. MQTT 订阅
   MQTTClient client;
@@ -213,9 +221,16 @@ int main() {
           // ISA-18.2 状态机迁移（纯逻辑 step），时间由样本源时间注入（SRS 17.2）
           run.record = step(run.record, *ev, active);
           if (run.record.state == old.state) continue;
-          // 进入活跃态时记录源时间作为幂等键（FR-ALARM-07：point_id+kind+occurred_at_ns）
-          if (run.record.state == State::Unack) run.occurred_at_ns = ts_ns;
-          pg_insert_event(r, run.occurred_at_ns, run.record.state);
+          // 进入活跃态时记录源时间作为幂等键（FR-ALARM-07：point_id+kind+occurred_at_ns）+ 首出标记（FR-ALARM-08）
+          if (run.record.state == State::Unack) {
+            run.occurred_at_ns = ts_ns;
+            // 首出：record 之前判断窗口内是否已有更早报警，无则本报警为首出（根因）
+            const bool is_first = (fot.first_out(ts_ns, kFirstOutWindowNs) == 0);
+            fot.record(r.id, ts_ns);
+            pg_insert_event(r, run.occurred_at_ns, run.record.state, is_first);
+          } else {
+            pg_insert_event(r, run.occurred_at_ns, run.record.state);
+          }
           std::fprintf(stderr, "[alarm-engine] 点 %llu %s -> %s\n",
               static_cast<unsigned long long>(pid), r.kind.c_str(), to_string(run.record.state));
         }
