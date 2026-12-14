@@ -4,14 +4,19 @@
 //   报警线程：报警队列 pop → 越限检测 → ISA-18.2 状态机 → 报警事件（PG）
 //   历史线程：历史队列 pop → ILP 批量 → QuestDB
 // 网关（REST/WS）在后续步骤并入（复用 gateway 逻辑）。
+#include <libpq-fe.h>
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "ilrm/alarm/limit_detector.hpp"
 #include "ilrm/alarm/state_machine.hpp"
@@ -77,21 +82,76 @@ void acq_thread(SampleQueue* alarm_q, SampleQueue* hist_q) {
   }
 }
 
-// 报警线程：报警队列 pop → 越限检测 → 状态机 → 事件打印（PG 落库在后续并入）
-void alarm_thread(SampleQueue* q) {
-  // 演示规则：点 1 高限 60（后续从 PG alarm_rule 加载）
+// 报警规则（来自 PG alarm_rule 表，与后台配置 CRUD 统一）
+struct AlarmRule {
+  uint64_t point_id = 0;
+  std::string kind;
+  double setpoint = 0.0;
+  double deadband = 0.0;
+  double deviation_limit = 0.0;
+  double rate_limit = 0.0;
+  uint64_t on_delay_ns = 0;
+  uint64_t off_delay_ns = 0;
+};
+
+PGconn* g_pg = nullptr;
+
+// SR-01/17.10 安全默认值：口令从环境变量读
+bool pg_connect() {
+  const char* pass = std::getenv("ILRM_PG_PASSWORD");
+  if (!pass) { std::fprintf(stderr, "[ilrm-node] 缺 ILRM_PG_PASSWORD 环境变量（报警规则不加载）\n"); return false; }
+  const char* host = std::getenv("ILRM_PG_HOST"); if (!host) host = "47.100.177.44";
+  const std::string conn = std::string("host=") + host + " port=5432 dbname=ilrm user=ilrm password=" + pass + " sslmode=require";
+  g_pg = PQconnectdb(conn.c_str());
+  return g_pg && PQstatus(g_pg) == CONNECTION_OK;
+}
+
+std::vector<AlarmRule> load_rules_from_pg() {
+  std::vector<AlarmRule> rules;
+  if (!g_pg) return rules;
+  PGresult* res = PQexec(g_pg,
+      "SELECT point_id, kind, setpoint, deadband, on_delay_ms, off_delay_ms, deviation_limit, rate_limit "
+      "FROM alarm_rule WHERE status='active' ORDER BY id");
+  if (!res || PQresultStatus(res) != PGRES_TUPLES_OK) { if (res) PQclear(res); return rules; }
+  const int n = PQntuples(res);
+  for (int i = 0; i < n; i++) {
+    AlarmRule r;
+    r.point_id = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 0)));
+    r.kind = PQgetvalue(res, i, 1);
+    r.setpoint = PQgetisnull(res, i, 2) ? 0.0 : std::atof(PQgetvalue(res, i, 2));
+    r.deadband = PQgetisnull(res, i, 3) ? 0.0 : std::atof(PQgetvalue(res, i, 3));
+    r.on_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 4))) * 1'000'000ULL;
+    r.off_delay_ns = static_cast<uint64_t>(std::atoll(PQgetvalue(res, i, 5))) * 1'000'000ULL;
+    r.deviation_limit = PQgetisnull(res, i, 6) ? 0.0 : std::atof(PQgetvalue(res, i, 6));
+    r.rate_limit = PQgetisnull(res, i, 7) ? 0.0 : std::atof(PQgetvalue(res, i, 7));
+    rules.push_back(std::move(r));
+  }
+  PQclear(res);
+  return rules;
+}
+
+// 报警线程：报警队列 pop → 越限检测（PG 规则）→ 状态机 → 事件打印
+void alarm_thread(SampleQueue* q, const std::vector<AlarmRule>& rules) {
   std::unordered_map<uint64_t, LimitDetector> dets;
   std::unordered_map<uint64_t, Record> recs;
-  {
+  for (const auto& r : rules) {
     LimitDetector::Config c;
-    c.kind = LimitKind::High;
-    c.setpoint = 60.0;
-    c.deadband = 2.0;
-    c.on_delay_ns = 0;
-    c.off_delay_ns = 0;
-    dets[1] = LimitDetector(c);
-    recs[1] = Record{};
+    c.kind = (r.kind == "high") ? LimitKind::High :
+             (r.kind == "highhigh") ? LimitKind::HighHigh :
+             (r.kind == "low") ? LimitKind::Low :
+             (r.kind == "lowlow") ? LimitKind::LowLow :
+             (r.kind == "deviation") ? LimitKind::Deviation :
+             (r.kind == "rate") ? LimitKind::Rate : LimitKind::High;
+    c.setpoint = r.setpoint;
+    c.deadband = r.deadband;
+    c.deviation_limit = r.deviation_limit;
+    c.rate_limit = r.rate_limit;
+    c.on_delay_ns = r.on_delay_ns;
+    c.off_delay_ns = r.off_delay_ns;
+    dets[r.point_id] = LimitDetector(c);
+    recs[r.point_id] = Record{};
   }
+  std::fprintf(stderr, "[ilrm-node] 报警线程加载 %zu 条规则\n", rules.size());
   while (!g_stop) {
     Sample s;
     if (!q->try_pop(s)) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); continue; }
@@ -180,8 +240,13 @@ int main() {
   SampleQueue alarm_q(qc);
   SampleQueue hist_q(qc);
 
+  // 报警规则从 PG alarm_rule 加载（FR-CFG 报警域）
+  pg_connect();
+  const std::vector<AlarmRule> rules = load_rules_from_pg();
+  std::fprintf(stderr, "[ilrm-node] 加载 %zu 条报警规则\n", rules.size());
+
   std::thread acq(acq_thread, &alarm_q, &hist_q);
-  std::thread alarm(alarm_thread, &alarm_q);
+  std::thread alarm(alarm_thread, &alarm_q, std::cref(rules));
   std::thread hist(hist_thread, &hist_q);
 
   std::fprintf(stderr, "[ilrm-node] B2 单进程数据面已启动（采集→队列→报警/历史→网关，多线程）\n");
