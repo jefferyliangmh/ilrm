@@ -4,9 +4,20 @@
 import { onMounted, ref, computed } from 'vue'
 import { http } from '../api/http'
 import { useRouter } from 'vue-router'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const router = useRouter()
 const tab = ref<'gfx' | 'alarm' | 'point' | 'dict'>('gfx')
+
+// 破坏性操作确认（FR-UX-06）：作废前需重复输入对象名
+const confirmShow = ref(false)
+const confirmName = ref('')
+const confirmAction = ref<(() => void) | null>(null)
+function askConfirm(name: string, action: () => void) {
+  confirmName.value = name
+  confirmAction.value = action
+  confirmShow.value = true
+}
 
 // 画面列表（/api/gfx）
 const screens = ref<{ id: number; name: string; version: number; status: string }[]>([])
@@ -136,7 +147,7 @@ async function copyGfx(id: number) {
               <button @click="edit(s.id)">编辑</button>
               <button v-if="s.status === 'draft'" @click="publish(s.id)">发布</button>
               <button @click="copyGfx(s.id)">复制</button>
-              <button v-if="s.status !== 'retired'" @click="retireGfx(s.id, 'retired')">作废</button>
+              <button v-if="s.status !== 'retired'" @click="askConfirm(s.name, () => retireGfx(s.id, 'retired'))">作废</button>
               <button v-else @click="retireGfx(s.id, 'active')">恢复</button>
             </td>
           </tr>
@@ -161,7 +172,7 @@ async function copyGfx(id: number) {
             <td>{{ r.onDelayMs }}ms</td>
             <td>P{{ r.priority }}</td>
             <td>{{ r.area || '—' }}</td>
-            <td><button @click="retireRule(r.id, r.status === 'active' ? 'retired' : 'active')">{{ r.status === 'active' ? '作废' : '恢复' }}</button></td>
+            <td><button v-if="r.status === 'active'" @click="askConfirm('p' + String(r.pointId).padStart(4,'0'), () => retireRule(r.id, 'retired'))">作废</button><button v-else @click="retireRule(r.id, 'active')">恢复</button></td>
           </tr>
           <tr v-if="!alarmRules.length"><td colspan="8" class="muted">无报警规则</td></tr>
         </tbody>
@@ -191,7 +202,7 @@ async function copyGfx(id: number) {
             <td>{{ p.unit || '—' }}</td>
             <td>{{ p.type }}</td>
             <td>{{ p.rawLow }} ~ {{ p.rawHigh }}</td>
-            <td><button @click="retirePoint(p.id, 'retired')">作废</button></td>
+            <td><button @click="askConfirm(p.name, () => retirePoint(p.id, 'retired'))">作废</button></td>
           </tr>
           <tr v-if="!metaPoints.length"><td colspan="6" class="muted">点表为空</td></tr>
         </tbody>
@@ -224,7 +235,7 @@ async function copyGfx(id: number) {
             <td>{{ d.extra || '—' }}</td>
             <td>{{ d.status === 'active' ? '启用' : '作废' }}</td>
             <td>
-              <button v-if="d.status === 'active'" @click="retireDict(d.id, 'retired')">作废</button>
+              <button v-if="d.status === 'active'" @click="askConfirm(d.code, () => retireDict(d.id, 'retired'))">作废</button>
               <button v-else @click="retireDict(d.id, 'active')">恢复</button>
             </td>
           </tr>
@@ -239,6 +250,8 @@ async function copyGfx(id: number) {
       </div>
       <p class="muted">FR-CFG 字典域：完整增删改查 + 作废非物理删除（FR-CFG-01）；单位含 UCUM 映射（FR-ASSET-03）。</p>
     </div>
+
+    <ConfirmDialog :show="confirmShow" message="作废/删除为破坏性操作，确认后需手动恢复" :expected="confirmName" @update:show="confirmShow = $event" @confirm="confirmAction?.()" @cancel="confirmAction = null" />
   </div>
 </template>
 
