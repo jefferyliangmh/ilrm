@@ -1,5 +1,5 @@
-// iceoryx2 本机数据面演示（发布侧）：acq 模块将样本写入共享内存（零拷贝）。
-// 用法：先启动 RouDi（iox-roudi），再运行本程序；订阅侧 iceoryx_sub 读取。
+// 经典 iceoryx（iceoryx1）本机共享内存演示（发布侧）：NOT iceoryx2。
+// 注意：这是经典 iceoryx C 绑定，仅作零拷贝原理演示；生产节点内数据面按 DATA_PLANE_DECISION.md 方案 B（进程内有界队列）实施。
 extern "C" {
 #include "iceoryx_binding_c/runtime.h"
 #include "iceoryx_binding_c/publisher.h"
@@ -25,7 +25,7 @@ int main() {
   iox_pub_t pub = iox_pub_init(&storage, "ilrm", "samples", "data", &opts);
   if (!pub) { std::fprintf(stderr, "[iceoryx-pub] 初始化失败（RouDi 是否运行？）\n"); return 1; }
 
-  std::fprintf(stderr, "[iceoryx-pub] 发布 Sample 到 iceoryx2 服务 ilrm/samples/data\n");
+  std::fprintf(stderr, "[iceoryx-pub] 发布 Sample 到经典 iceoryx 服务 ilrm/samples/data（非 iceoryx2）\n");
 
   for (int i = 1; i <= 5; i++) {
     Sample s;
