@@ -13,6 +13,7 @@
     "@antv/x6": "^3.1.8",
     "@antv/x6-vue-shape": "3.0.2",
     "echarts": "^5.5.1",
+    "exceljs": "^4.4.0",
     "pinia": "^2.2.6",
     "protobufjs": "^8.8.1",
     "uplot": "^1.6.30",

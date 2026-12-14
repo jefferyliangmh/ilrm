@@ -2,6 +2,7 @@
 // 动态样式报表（FR-RPT）：报表列表 + 新建（模板：标题+点列表）+ 执行 + 导出 CSV。
 import { onMounted, ref } from 'vue'
 import { http } from '../api/http'
+import ExcelJS from 'exceljs'
 
 const reports = ref<{ id: number; name: string; version: number; status: string }[]>([])
 const result = ref<{ title: string; rows: { pointId: number; name: string; value: number | null; unit: string }[] } | null>(null)
@@ -38,6 +39,29 @@ function exportCsv() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = 'report-' + Date.now() + '.csv'; a.click()
+  URL.revokeObjectURL(url)
+}
+
+// 导出 xlsx（FR-RPT-03 要求 ExcelJS；条件样式 style 渲染为单元格填充）
+async function exportXlsx() {
+  if (!result.value) return
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet(result.value.title || '报表')
+  ws.columns = [
+    { header: '点名', key: 'name', width: 20 },
+    { header: '点ID', key: 'pointId', width: 10 },
+    { header: '值', key: 'value', width: 14 },
+    { header: '单位', key: 'unit', width: 10 },
+  ]
+  for (const r of result.value.rows) {
+    const row = ws.addRow({ name: r.name, pointId: r.pointId, value: r.value == null ? '' : r.value, unit: r.unit })
+    if (r.style === 'warning') row.getCell('value').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF6D9A0' } }
+  }
+  const buf = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = 'report-' + Date.now() + '.xlsx'; a.click()
   URL.revokeObjectURL(url)
 }
 
@@ -79,6 +103,7 @@ onMounted(load)
       <div class="result-head">
         <h4>{{ result.title }}</h4>
         <button @click="exportCsv">导出 CSV</button>
+        <button @click="exportXlsx">导出 xlsx</button>
       </div>
       <table>
         <thead><tr><th>点名</th><th>点ID</th><th>值</th><th>单位</th></tr></thead>
