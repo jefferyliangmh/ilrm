@@ -520,6 +520,7 @@ public:
   ADD_METHOD_TO(ApiController::gfx_diff, "/api/gfx/{id}/diff", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::assets, "/api/assets", Get);
+  ADD_METHOD_TO(ApiController::assets_tree, "/api/assets/tree", Get);
   ADD_METHOD_TO(ApiController::asset_rename, "/api/assets/{id}/rename", Post);
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
@@ -1352,6 +1353,49 @@ public:
     r->setContentTypeCode(CT_APPLICATION_JSON);
     r->setBody(body);
     cb(r);
+  }
+
+  // ISA-95 JSON 派生树（FR-UNS-03）：从 asset 层级递归生成树（受控桥生成，供 UNS 消费）
+  void assets_tree(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    struct Node { std::string name, level; std::vector<uint64_t> children; };
+    std::unordered_map<uint64_t, Node> nodes;
+    std::vector<uint64_t> roots;
+    PGresult* res = PQexec(g_pg, "SELECT id, name, level, parent_id FROM asset ORDER BY id");
+    if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+      for (int i = 0; i < PQntuples(res); i++) {
+        const uint64_t id = std::atoll(PQgetvalue(res, i, 0));
+        Node n;
+        n.name = PQgetvalue(res, i, 1);
+        n.level = PQgetvalue(res, i, 2);
+        nodes[id] = std::move(n);
+      }
+      for (int i = 0; i < PQntuples(res); i++) {
+        const uint64_t id = std::atoll(PQgetvalue(res, i, 0));
+        if (PQgetisnull(res, i, 3)) { roots.push_back(id); }
+        else { nodes[std::atoll(PQgetvalue(res, i, 3))].children.push_back(id); }
+      }
+    }
+    if (res) PQclear(res);
+    std::string body = "[";
+    std::function<void(uint64_t)> emit = [&](uint64_t id) {
+      const Node& n = nodes[id];
+      body += "{\"name\":\"" + n.name + "\",\"level\":\"" + n.level + "\",\"children\":[";
+      bool first = true;
+      for (const uint64_t c : n.children) { if (!first) body += ","; first = false; emit(c); }
+      body += "]}";
+    };
+    bool first = true;
+    for (const uint64_t r : roots) { if (!first) body += ","; first = false; emit(r); }
+    body += "]";
+    respond(k200OK, body);
   }
 
   // 资产改名（FR-ASSET-01：改名生成新版本，不覆盖；INSERT asset_version 记录）
