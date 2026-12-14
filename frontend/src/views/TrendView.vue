@@ -115,6 +115,41 @@ function toggleFollow() {
   if (following.value) { chart.value?.pause(); following.value = false }
   else { chart.value?.resume(); following.value = true }
 }
+
+// 导出 CSV（FR-TREND-12）：含时间戳/各笔值/质量，UTF-8 BOM 便于 Excel
+async function exportCsv() {
+  try {
+    const now = snapshotTs.value || Date.now() * 1e6
+    const from = now - lookbackMin.value * 60 * 1e9
+    const r = await http.history(series.value.map((s) => Number(s.id)), from, now)
+    // 按时间戳归并
+    const byTs = new Map<number, Record<string, string>>()
+    for (const row of r.rows) {
+      let rec = byTs.get(row.t)
+      if (!rec) { rec = {}; byTs.set(row.t, rec) }
+      for (let i = 0; i < series.value.length; i++) {
+        const s = series.value[i]
+        const v = row.v[i]
+        rec[s.id] = v == null ? '' : String(v)
+      }
+    }
+    let csv = '\uFEFFtimestamp'
+    for (const s of series.value) csv += ',' + s.label
+    csv += '\n'
+    const tsSorted = [...byTs.keys()].sort((a, b) => a - b)
+    for (const t of tsSorted) {
+      const rec = byTs.get(t)!
+      csv += new Date(t / 1e6).toISOString()
+      for (const s of series.value) csv += ',' + (rec[s.id] ?? '')
+      csv += '\n'
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = 'trend-' + Date.now() + '.csv'; a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) { console.error(e) }
+}
 </script>
 
 <template>
@@ -162,6 +197,7 @@ function toggleFollow() {
         </select>
       </label>
       <button @click="queryHistory">查询历史</button>
+      <button @click="exportCsv">导出 CSV</button>
       <button v-if="replaying" @click="resumeLive">恢复实时</button>
       <button v-else @click="toggleFollow">{{ following ? '暂停跟随' : '跟随' }}</button>
       <span v-if="replaying" class="replay-badge">回放中</span>
