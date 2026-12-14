@@ -5,11 +5,11 @@
 #include <string>
 
 #include "ilrm/audit/audit.hpp"
-#include "mini_test.hpp"
+#include <gtest/gtest.h>
 
 using namespace ilrm::audit;
 
-TEST(audit_roundtrip) {
+TEST(ILRM, audit_roundtrip) {
   AuditEvent e;
   e.ts_ns = 123456789;
   e.actor_id = 42;
@@ -19,21 +19,21 @@ TEST(audit_roundtrip) {
   const std::string bytes = encode(e);
   EXPECT_EQ(bytes.size(), 8 + sizeof(AuditEvent));
   AuditEvent d;
-  EXPECT(decode(bytes, d));
+  EXPECT_TRUE(decode(bytes, d));
   EXPECT_EQ(d.actor_id, 42u);
   EXPECT_EQ(d.action, static_cast<uint16_t>(Action::AlarmAck));
   EXPECT_EQ(d.resource, 7u);
 }
 
-TEST(audit_corruption_detected) {
+TEST(ILRM, audit_corruption_detected) {
   AuditEvent e;
   std::string bytes = encode(e);
   bytes[bytes.size() - 1] ^= 0xff;
   AuditEvent d;
-  EXPECT(!decode(bytes, d));
+  EXPECT_TRUE(!decode(bytes, d));
 }
 
-TEST(audit_seq_monotonic) {
+TEST(ILRM, audit_seq_monotonic) {
   AuditLog log(10);
   AuditEvent e;
   log.record(e);
@@ -44,7 +44,7 @@ TEST(audit_seq_monotonic) {
   EXPECT_EQ(v[1].seq, 2u);
 }
 
-TEST(audit_ring_bounded_drops_oldest) {
+TEST(ILRM, audit_ring_bounded_drops_oldest) {
   AuditLog log(3);
   AuditEvent e;
   for (int i = 0; i < 5; i++) log.record(e);
@@ -54,7 +54,7 @@ TEST(audit_ring_bounded_drops_oldest) {
   EXPECT_EQ(v[2].seq, 5u);
 }
 
-TEST(audit_save_load_roundtrip) {
+TEST(ILRM, audit_save_load_roundtrip) {
   const std::string path = "audit_test.bin";
   std::remove(path.c_str());
   {
@@ -63,11 +63,11 @@ TEST(audit_save_load_roundtrip) {
     e.actor_id = 1;
     log.record(e);
     log.record(e);
-    EXPECT(log.save(path));
+    EXPECT_TRUE(log.save(path));
   }
   {
     AuditLog log(100);
-    EXPECT(log.load(path));
+    EXPECT_TRUE(log.load(path));
     EXPECT_EQ(log.size(), 2u);
     const auto v = log.recent(2);
     EXPECT_EQ(v[1].actor_id, 1u);
@@ -75,7 +75,7 @@ TEST(audit_save_load_roundtrip) {
   std::remove(path.c_str());
 }
 
-TEST(audit_truncated_tail_tolerated) {
+TEST(ILRM, audit_truncated_tail_tolerated) {
   const std::string path = "audit_trunc.bin";
   std::remove(path.c_str());
   {
@@ -96,7 +96,7 @@ TEST(audit_truncated_tail_tolerated) {
   }
   {
     AuditLog log(100);
-    EXPECT(log.load(path));
+    EXPECT_TRUE(log.load(path));
     EXPECT_EQ(log.size(), 1u);
   }
   std::remove(path.c_str());

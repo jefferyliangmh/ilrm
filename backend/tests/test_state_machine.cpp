@@ -1,19 +1,19 @@
 // 报警状态机转移测试（FR-ALARM-03 / SRS 17.2 / 附录 B.4 相关）。
 #include "ilrm/alarm/state_machine.hpp"
-#include "mini_test.hpp"
+#include <gtest/gtest.h>
 
 using namespace ilrm::alarm;
 
-TEST(normal_to_unack_via_activate) {
+TEST(ILRM, normal_to_unack_via_activate) {
   Record r;
   r = step(r, Event::Activate, false);
   EXPECT_EQ(r.state, State::Unack);
   EXPECT_EQ(r.acknowledged, false);
-  EXPECT(is_ack_required(r.state));
-  EXPECT(is_active_alarm(r.state));
+  EXPECT_TRUE(is_ack_required(r.state));
+  EXPECT_TRUE(is_active_alarm(r.state));
 }
 
-TEST(unack_ack_then_return_to_normal) {
+TEST(ILRM, unack_ack_then_return_to_normal) {
   Record r = step(Record{}, Event::Activate, false);
   r = step(r, Event::Ack, true);
   EXPECT_EQ(r.state, State::Acked);
@@ -23,17 +23,17 @@ TEST(unack_ack_then_return_to_normal) {
   EXPECT_EQ(r.acknowledged, false);
 }
 
-TEST(return_before_ack_goes_rtnun) {
+TEST(ILRM, return_before_ack_goes_rtnun) {
   Record r = step(Record{}, Event::Activate, false);
   r = step(r, Event::ReturnNormal, false); // 恢复但未确认
   EXPECT_EQ(r.state, State::RtnUnack);
-  EXPECT(is_ack_required(r.state));
+  EXPECT_TRUE(is_ack_required(r.state));
   r = step(r, Event::Ack, false);
   EXPECT_EQ(r.state, State::Normal);
   EXPECT_EQ(r.acknowledged, false);
 }
 
-TEST(shelve_then_unshelve_returns_to_active_ack) {
+TEST(ILRM, shelve_then_unshelve_returns_to_active_ack) {
   Record r = step(Record{}, Event::Activate, false);
   r = step(r, Event::Ack, true);           // → Acked（已确认）
   r = step(r, Event::Shelve, true);        // → Shelved
@@ -43,14 +43,14 @@ TEST(shelve_then_unshelve_returns_to_active_ack) {
   EXPECT_EQ(r.state, State::Acked);
 }
 
-TEST(shelve_then_unshelve_condition_cleared) {
+TEST(ILRM, shelve_then_unshelve_condition_cleared) {
   Record r = step(Record{}, Event::Activate, false);
   r = step(r, Event::Shelve, false);       // 未确认搁置
   r = step(r, Event::Unshelve, false);     // 条件已恢复 + 未确认 → RtnUnack
   EXPECT_EQ(r.state, State::RtnUnack);
 }
 
-TEST(suppress_design_blocks_activation) {
+TEST(ILRM, suppress_design_blocks_activation) {
   Record r = step(Record{}, Event::SuppressDesign, false);
   EXPECT_EQ(r.state, State::DSuppr);
   r = step(r, Event::Activate, false);     // 抑制中 Activate 无效
@@ -59,14 +59,14 @@ TEST(suppress_design_blocks_activation) {
   EXPECT_EQ(r.state, State::Unack);
 }
 
-TEST(run_suppress_then_release) {
+TEST(ILRM, run_suppress_then_release) {
   Record r = step(Record{}, Event::SuppressRun, false);
   EXPECT_EQ(r.state, State::RunSuppr);
   r = step(r, Event::UnsuppressRun, false); // 解除且条件已恢复 → Normal
   EXPECT_EQ(r.state, State::Normal);
 }
 
-TEST(out_of_service_round_trip) {
+TEST(ILRM, out_of_service_round_trip) {
   Record r = step(Record{}, Event::OutOfService, false);
   EXPECT_EQ(r.state, State::OutOfService);
   r = step(r, Event::Activate, false);      // OOS 中不评估越限
@@ -75,14 +75,14 @@ TEST(out_of_service_round_trip) {
   EXPECT_EQ(r.state, State::Unack);
 }
 
-TEST(invalid_event_is_noop) {
+TEST(ILRM, invalid_event_is_noop) {
   Record r = step(Record{}, Event::ReturnNormal, false); // Normal 下 ReturnNormal 无效
   EXPECT_EQ(r.state, State::Normal);
   Record r2 = step(Record{}, Event::Ack, false);          // Normal 下 Ack 无效
   EXPECT_EQ(r2.state, State::Normal);
 }
 
-TEST(full_cycle_retrigger) {
+TEST(ILRM, full_cycle_retrigger) {
   Record r = step(Record{}, Event::Activate, false);   // Unack
   r = step(r, Event::ReturnNormal, false);             // RtnUnack
   r = step(r, Event::Activate, false);                 // 再次活跃 → Unack
@@ -93,7 +93,7 @@ TEST(full_cycle_retrigger) {
   EXPECT_EQ(r.state, State::Normal);
 }
 
-TEST(to_string_smoke) {
+TEST(ILRM, to_string_smoke) {
   EXPECT_EQ(std::string(to_string(State::Normal)), std::string("NORM"));
   EXPECT_EQ(std::string(to_string(Event::Ack)), std::string("Ack"));
 }

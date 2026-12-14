@@ -3,7 +3,7 @@
 #include "ilrm/hist/ilp.hpp"
 #include "ilrm/common/sample.hpp"
 #include "ilrm/common/timestamp.hpp"
-#include "mini_test.hpp"
+#include <gtest/gtest.h>
 
 using namespace ilrm;
 using namespace ilrm::hist;
@@ -19,42 +19,42 @@ static Sample mk(ValueType t, uint64_t seq) {
   return s;
 }
 
-TEST(ilp_double_line) {
+TEST(ILRM, ilp_double_line) {
   Sample s = mk(ValueType::Double, 5);
   s.value_double = 98.5;
   std::string line = ilp_line(s);
-  EXPECT(line.find("samples,quality=GOOD") == 0);
-  EXPECT(line.find("point_id=1i") != std::string::npos);
-  EXPECT(line.find("sequence=5i") != std::string::npos);
-  EXPECT(line.find("value_double=98.5") != std::string::npos);
-  EXPECT(line.find("source_ts=") != std::string::npos);
+  EXPECT_TRUE(line.find("samples,quality=GOOD") == 0);
+  EXPECT_TRUE(line.find("point_id=1i") != std::string::npos);
+  EXPECT_TRUE(line.find("sequence=5i") != std::string::npos);
+  EXPECT_TRUE(line.find("value_double=98.5") != std::string::npos);
+  EXPECT_TRUE(line.find("source_ts=") != std::string::npos);
 }
 
-TEST(ilp_bool_line) {
+TEST(ILRM, ilp_bool_line) {
   Sample s = mk(ValueType::Bool, 6);
   s.value_bool = 1;
   std::string line = ilp_line(s);
-  EXPECT(line.find("value_bool=true") != std::string::npos);
-  EXPECT(line.find("value_double=") == std::string::npos);
+  EXPECT_TRUE(line.find("value_bool=true") != std::string::npos);
+  EXPECT_TRUE(line.find("value_double=") == std::string::npos);
 }
 
-TEST(ilp_int_line) {
+TEST(ILRM, ilp_int_line) {
   Sample s = mk(ValueType::Int64, 7);
   s.value_int = -42;
   std::string line = ilp_line(s);
-  EXPECT(line.find("value_long=-42i") != std::string::npos);
+  EXPECT_TRUE(line.find("value_long=-42i") != std::string::npos);
 }
 
-TEST(ilp_missing_source_time_omits_field) {
+TEST(ILRM, ilp_missing_source_time_omits_field) {
   Sample s = mk(ValueType::Double, 8);
   s.source_ts_ns = 0; // 缺失
   std::string line = ilp_line(s);
-  EXPECT(line.find("source_ts=") == std::string::npos);
+  EXPECT_TRUE(line.find("source_ts=") == std::string::npos);
 }
 
-TEST(ilp_ends_with_ingress_ts) {
+TEST(ILRM, ilp_ends_with_ingress_ts) {
   Sample s = mk(ValueType::Double, 9);
   s.value_double = 1.0;
   std::string line = ilp_line(s);
-  EXPECT(line.rfind("1700000000000000000\n") != std::string::npos);
+  EXPECT_TRUE(line.rfind("1700000000000000000\n") != std::string::npos);
 }

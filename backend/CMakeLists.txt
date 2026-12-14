@@ -208,10 +208,10 @@ if(ILRM_BUILD_GATEWAY)
   endif()
 endif()
 
-# ---- 核心单元测试（自包含 mini_test 引导；阶段 0 CI 升级 GoogleTest）----
+# ---- 核心单元测试（GoogleTest）----
 if(ILRM_BUILD_TESTS)
+  find_package(GTest CONFIG REQUIRED)
   add_executable(ilrm_tests
-    tests/test_main.cpp
     tests/test_state_machine.cpp
     tests/test_limit_detector.cpp
     tests/test_deadband.cpp
@@ -231,7 +231,7 @@ if(ILRM_BUILD_TESTS)
     tests/test_sample_queue.cpp
   )
   target_include_directories(ilrm_tests PRIVATE tests)
-  target_link_libraries(ilrm_tests PRIVATE ilrm_core)
+  target_link_libraries(ilrm_tests PRIVATE ilrm_core GTest::gtest_main)
   enable_testing()
   add_test(NAME core COMMAND ilrm_tests)
 endif()

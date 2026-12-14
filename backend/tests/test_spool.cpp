@@ -8,7 +8,7 @@
 #include "ilrm/dedup/dedup.hpp"
 #include "ilrm/spool/sample_record.hpp"
 #include "ilrm/spool/spool.hpp"
-#include "mini_test.hpp"
+#include <gtest/gtest.h>
 
 using namespace ilrm;
 using namespace ilrm::spool;
@@ -28,42 +28,42 @@ static Sample mk(uint64_t pid, uint64_t seq, double v) {
 
 static const size_t kRec = 8 + sizeof(Sample);
 
-TEST(record_roundtrip) {
+TEST(ILRM, record_roundtrip) {
   Sample s = mk(1, 5, 98.5);
   std::string bytes = encode_record(s);
   EXPECT_EQ(bytes.size(), kRec);
   Sample d;
-  EXPECT(decode_record(bytes, d));
+  EXPECT_TRUE(decode_record(bytes, d));
   EXPECT_EQ(d.point_id, static_cast<uint64_t>(1));
   EXPECT_EQ(d.sequence, static_cast<uint64_t>(5));
   EXPECT_NEAR(d.value_double, 98.5, 1e-9);
 }
 
-TEST(record_corruption_detected) {
+TEST(ILRM, record_corruption_detected) {
   Sample s = mk(1, 5, 98.5);
   std::string bytes = encode_record(s);
   bytes[bytes.size() - 1] ^= 0xff; // 翻转最后一个字节（值）
   Sample d;
-  EXPECT(!decode_record(bytes, d)); // checksum 不匹配
+  EXPECT_TRUE(!decode_record(bytes, d)); // checksum 不匹配
 }
 
-TEST(record_bad_magic_detected) {
+TEST(ILRM, record_bad_magic_detected) {
   Sample s = mk(1, 5, 98.5);
   std::string bytes = encode_record(s);
   bytes[0] = 0; // 破坏 magic
   Sample d;
-  EXPECT(!decode_record(bytes, d));
+  EXPECT_TRUE(!decode_record(bytes, d));
 }
 
-TEST(spool_bounded_drops_reconstructible_first) {
+TEST(ILRM, spool_bounded_drops_reconstructible_first) {
   Spool::Config c;
   c.max_bytes = 2 * kRec; // 只容 2 条
   Spool sp(c);
 
-  EXPECT(sp.append(mk(1, 1, 1.0), DropPriority::Reconstructible));
-  EXPECT(sp.append(mk(1, 2, 2.0), DropPriority::Normal));
+  EXPECT_TRUE(sp.append(mk(1, 1, 1.0), DropPriority::Reconstructible));
+  EXPECT_TRUE(sp.append(mk(1, 2, 2.0), DropPriority::Normal));
   // 满；追加 Normal → 应丢弃 Reconstructible(seq=1)
-  EXPECT(sp.append(mk(1, 3, 3.0), DropPriority::Normal));
+  EXPECT_TRUE(sp.append(mk(1, 3, 3.0), DropPriority::Normal));
   EXPECT_EQ(sp.size(), static_cast<size_t>(2));
   EXPECT_EQ(sp.dropped(), static_cast<uint64_t>(1));
 
@@ -75,17 +75,17 @@ TEST(spool_bounded_drops_reconstructible_first) {
   EXPECT_EQ(seqs[1], static_cast<uint64_t>(3));
 }
 
-TEST(spool_never_drops_critical) {
+TEST(ILRM, spool_never_drops_critical) {
   Spool::Config c;
   c.max_bytes = kRec; // 只容 1 条
   Spool sp(c);
-  EXPECT(sp.append(mk(1, 1, 1.0), DropPriority::Critical));
+  EXPECT_TRUE(sp.append(mk(1, 1, 1.0), DropPriority::Critical));
   // 追加第二条（Normal），满且无 Reconstructible/Normal 可丢 → 拒绝
-  EXPECT(!sp.append(mk(1, 2, 2.0), DropPriority::Normal));
+  EXPECT_TRUE(!sp.append(mk(1, 2, 2.0), DropPriority::Normal));
   EXPECT_EQ(sp.size(), static_cast<size_t>(1));
 }
 
-TEST(spool_replay_is_idempotent_with_dedup) {
+TEST(ILRM, spool_replay_is_idempotent_with_dedup) {
   Spool::Config c;
   c.max_bytes = 1000;
   Spool sp(c);
@@ -101,21 +101,21 @@ TEST(spool_replay_is_idempotent_with_dedup) {
   EXPECT_EQ(accepted, 3);
 }
 
-TEST(spool_save_load_roundtrip) {
+TEST(ILRM, spool_save_load_roundtrip) {
   const std::string path = "spool_test.bin";
   {
     Spool::Config c;
     c.max_bytes = 10000;
     Spool sp(c);
-    EXPECT(sp.append(mk(1, 1, 1.0)));
-    EXPECT(sp.append(mk(2, 2, 2.0)));
-    EXPECT(sp.save(path));
+    EXPECT_TRUE(sp.append(mk(1, 1, 1.0)));
+    EXPECT_TRUE(sp.append(mk(2, 2, 2.0)));
+    EXPECT_TRUE(sp.save(path));
   }
   {
     Spool::Config c;
     c.max_bytes = 10000;
     Spool sp(c);
-    EXPECT(sp.load(path));
+    EXPECT_TRUE(sp.load(path));
     EXPECT_EQ(sp.size(), static_cast<size_t>(2));
     std::vector<uint64_t> ids;
     sp.replay([&](const Sample& s) { ids.push_back(s.point_id); });
@@ -126,13 +126,13 @@ TEST(spool_save_load_roundtrip) {
   std::remove(path.c_str());
 }
 
-TEST(spool_load_tolerates_truncated_tail) {
+TEST(ILRM, spool_load_tolerates_truncated_tail) {
   const std::string path = "spool_test_trunc.bin";
   {
     Spool::Config c; c.max_bytes = 10000;
     Spool sp(c);
-    EXPECT(sp.append(mk(1, 1, 1.0)));
-    EXPECT(sp.append(mk(2, 2, 2.0)));
+    EXPECT_TRUE(sp.append(mk(1, 1, 1.0)));
+    EXPECT_TRUE(sp.append(mk(2, 2, 2.0)));
     sp.save(path);
   }
   // 截断尾部一半，模拟崩溃半写
@@ -147,7 +147,7 @@ TEST(spool_load_tolerates_truncated_tail) {
   {
     Spool::Config c; c.max_bytes = 10000;
     Spool sp(c);
-    EXPECT(sp.load(path));
+    EXPECT_TRUE(sp.load(path));
     EXPECT_EQ(sp.size(), static_cast<size_t>(1)); // 只剩完整的第一条
   }
   std::remove(path.c_str());
