@@ -139,16 +139,20 @@ int main() {
     Payload data;
     data.seq = ++seq;
     for (const auto& s : sim.step()) {
-      data.timestamp = s.ingress_ts_ns / 1'000'000ULL;
-      switch (static_cast<ValueType>(s.value_type)) {
-        case ValueType::Double:
-          data.metrics.push_back(Metric::make_double(point_name(s.point_id), s.value_double));
-          break;
-        case ValueType::Bool:
-          data.metrics.push_back(Metric::make_bool(point_name(s.point_id), s.value_bool != 0));
-          break;
-        default: break;
+      data.timestamp = s.ingress_ts_ns / 1'000'000ULL;  // Payload 时间 = 入口时间
+      // 值 metric：timestamp = 源时间（FR-TIME-01 双时间戳穿过边界），alias = 序列号（补传去重键）
+      Metric m;
+      m.name = point_name(s.point_id);
+      m.timestamp = s.source_ts_ns / 1'000'000ULL;      // 源时间（毫秒）
+      m.alias = s.sequence;                              // 序列号
+      if (static_cast<ValueType>(s.value_type) == ValueType::Bool) {
+        m.datatype = DataType::Boolean; m.kind = Metric::Kind::Bool; m.boolean_value = s.value_bool != 0;
+      } else {
+        m.datatype = DataType::Double; m.kind = Metric::Kind::Double; m.double_value = s.value_double;
       }
+      data.metrics.push_back(std::move(m));
+      // 质量 metric（FR-QUAL-01 质量穿过边界）：name+"/quality"，Int64 0=Bad/1=Uncertain/2=Good
+      data.metrics.push_back(Metric::make_int64(point_name(s.point_id) + "/quality", static_cast<int64_t>(s.quality)));
     }
     const std::string payload = data.encode();
     MQTTClient_deliveryToken dt;

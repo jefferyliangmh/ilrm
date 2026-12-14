@@ -458,20 +458,32 @@ void mqtt_thread_fn() {
     g_msg_count.fetch_add(1, std::memory_order_relaxed);  // FR-OBS-01 到达率计数
 
     Payload p;
-    // [诊断二分 B] decode + g_snapshot.put，禁用 make_frame/广播，定位卡死在 put/序列化/广播哪一环
     if (decode_payload(std::string(static_cast<const char*>(msg->payload), msg->payloadlen), p)) {
       const uint64_t ingress = now_ns();
+      // 先收集质量 metric（name+"/quality" → point_id → quality 0/1/2，FR-QUAL-01 质量穿过边界）
+      std::unordered_map<uint64_t, uint8_t> qmap;
+      for (const auto& m : p.metrics) {
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) {
+          const uint64_t qpid = point_id_of(nm.substr(0, nm.size() - 8));
+          if (qpid) qmap[qpid] = static_cast<uint8_t>(m.int_value);
+        }
+      }
       std::vector<Sample> batch;   // 本批样本（构建 Delta 帧）
       for (const auto& m : p.metrics) {
-        const uint64_t pid = point_id_of(m.name);
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) continue;  // 跳过质量 metric
+        const uint64_t pid = point_id_of(nm);
         if (pid == 0) continue;
         Sample s;
         s.point_id = pid;
         s.ingress_ts_ns = ingress;
+        // 源时间用 metric timestamp（uns-edge 已写源时间），缺省回退 Payload 时间；FR-TIME-01
         s.source_ts_ns = (m.timestamp ? m.timestamp : p.timestamp) * 1'000'000ULL;
-        s.quality = static_cast<uint8_t>(Quality::Good);
+        const auto qit = qmap.find(pid);
+        s.quality = (qit != qmap.end()) ? qit->second : static_cast<uint8_t>(Quality::Good);
         s.time_valid = 1;
-        s.sequence = ++seq;
+        s.sequence = (m.alias ? m.alias : ++seq);   // 序列号用 metric alias（补传去重键）
         switch (m.kind) {
           case Metric::Kind::Double: s.value_type = static_cast<uint8_t>(ValueType::Double); s.value_double = m.double_value; break;
           case Metric::Kind::Bool: s.value_type = static_cast<uint8_t>(ValueType::Bool); s.value_bool = m.boolean_value ? 1 : 0; break;

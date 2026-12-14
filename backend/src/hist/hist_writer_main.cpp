@@ -115,17 +115,29 @@ int main() {
       }
 
       const uint64_t ingress = now_ns();
+      // 先收集质量 metric（name+"/quality" → point_id → quality）
+      std::unordered_map<uint64_t, uint8_t> qmap;
       for (const auto& m : p.metrics) {
-        const uint64_t pid = point_id_of(m.name);
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) {
+          const uint64_t qpid = point_id_of(nm.substr(0, nm.size() - 8));
+          if (qpid) qmap[qpid] = static_cast<uint8_t>(m.int_value);
+        }
+      }
+      for (const auto& m : p.metrics) {
+        const std::string& nm = m.name;
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "/quality") == 0) continue;
+        const uint64_t pid = point_id_of(nm);
         if (pid == 0) continue;
 
         Sample s;
         s.point_id = pid;
         s.ingress_ts_ns = ingress;
         s.source_ts_ns = (m.timestamp ? m.timestamp : p.timestamp) * 1'000'000ULL; // ms → ns
-        s.quality = static_cast<uint8_t>(Quality::Good);
+        const auto qit = qmap.find(pid);
+        s.quality = (qit != qmap.end()) ? qit->second : static_cast<uint8_t>(Quality::Good);
         s.time_valid = 1;
-        s.sequence = ++seq_of[pid];
+        s.sequence = (m.alias ? m.alias : ++seq_of[pid]);  // 序列号用 metric alias（补传去重键）
         switch (m.kind) {
           case Metric::Kind::Double:
             s.value_type = static_cast<uint8_t>(ValueType::Double);
