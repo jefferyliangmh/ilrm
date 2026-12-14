@@ -74,6 +74,8 @@ export const usePoints = defineStore('points', () => {
   }
   function formatValue(id: number): string {
     if (!hasPoint[id]) return '—'
+    // FR-QUAL-03：Bad 质量值显示占位（画面层不展示坏值），Uncertain/Good 正常显示
+    if (quality[id] === 0) return '——'
     return isBool[id] ? (values[id] >= 1 ? '开' : '关') : values[id].toFixed(3)
   }
   function timeOf(id: number): string {
