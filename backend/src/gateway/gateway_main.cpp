@@ -1666,38 +1666,47 @@ public:
       for (const auto& p : troot.get("points", Json::Value(Json::arrayValue))) point_ids.push_back(p.asUInt64());
       for (const auto& c : troot.get("conditions", Json::Value(Json::arrayValue))) conditions.push_back(c);
     }
-    // 查每个点的最新值 + 单位（从 point 表 + 内存快照）
-    std::string body = "{\"title\":\"" + title + "\",\"rows\":[";
-    bool first = true;
-    for (const uint64_t pid : point_ids) {
-      char q[128];
-      std::snprintf(q, sizeof q, "SELECT name, unit FROM point WHERE id=%llu", static_cast<unsigned long long>(pid));
-      PGresult* pr = PQexec(g_pg, q);
-      std::string pname = "p" + std::to_string(pid);
-      std::string unit = "";
-      if (pr && PQntuples(pr) > 0) {
-        pname = PQgetvalue(pr, 0, 0);
-        unit = PQgetisnull(pr, 0, 1) ? "" : PQgetvalue(pr, 0, 1);
+    // 查 QuestDB 历史最新值（FR-RPT-05 报表走历史 API，不绕内存快照）
+    std::string in_list;
+    for (size_t i = 0; i < point_ids.size(); i++) { if (i) in_list += ","; in_list += std::to_string(point_ids[i]); }
+    const std::string qsql = "SELECT point_id, last(value_double) v FROM samples WHERE point_id IN (" + in_list + ") GROUP BY point_id";
+    auto client = HttpClient::newHttpClient("http://47.100.177.44:9000");
+    auto qreq = HttpRequest::newHttpRequest();
+    qreq->setMethod(Get);
+    qreq->setPath("/exec");
+    qreq->setParameter("query", qsql);
+    client->sendRequest(qreq, [respond, title, point_ids, conditions](ReqResult result, const HttpResponsePtr& resp) {
+      if (result != ReqResult::Ok || !resp) { respond(k500InternalServerError, "{\"error\":\"questdb fail\"}"); return; }
+      Json::Value root;
+      Json::CharReaderBuilder rb;
+      std::string errs;
+      std::istringstream ss(std::string(resp->getBody()));
+      std::unordered_map<uint64_t, double> latest;
+      if (Json::parseFromStream(rb, ss, &root, &errs) && root.isMember("dataset")) {
+        for (const auto& row : root["dataset"]) latest[row[0].asUInt64()] = row[1].asDouble();
       }
-      if (pr) PQclear(pr);
-      const bool has_val = g_snapshot.get(pid).has_value();
-      const double val = has_val ? g_snapshot.get(pid)->value_double : 0.0;
-      // 条件样式命中：该点在某条件区间内
-      std::string style = "";
-      for (const auto& c : conditions) {
-        if (c.isMember("pointId") && c["pointId"].asUInt64() == pid && has_val) {
-          const bool in_min = !c.isMember("min") || val >= c["min"].asDouble();
-          const bool in_max = !c.isMember("max") || val <= c["max"].asDouble();
-          if (in_min && in_max) { style = c.get("style", "").asString(); break; }
+      std::string body = "{\"title\":\"" + title + "\",\"rows\":[";
+      bool first = true;
+      for (const uint64_t pid : point_ids) {
+        const bool has_val = latest.count(pid) > 0;
+        const double val = has_val ? latest[pid] : 0.0;
+        // FR-RPT-02 条件样式：区间命中给 style
+        std::string style = "";
+        for (const auto& c : conditions) {
+          if (c.isMember("pointId") && c["pointId"].asUInt64() == pid && has_val) {
+            const bool in_min = !c.isMember("min") || val >= c["min"].asDouble();
+            const bool in_max = !c.isMember("max") || val <= c["max"].asDouble();
+            if (in_min && in_max) { style = c.get("style", "").asString(); break; }
+          }
         }
+        if (!first) body += ",";
+        first = false;
+        body += "{\"pointId\":" + std::to_string(pid) + ",\"value\":" +
+                (has_val ? std::to_string(val) : "null") + ",\"style\":\"" + style + "\"}";
       }
-      if (!first) body += ",";
-      first = false;
-      body += "{\"pointId\":" + std::to_string(pid) + ",\"name\":\"" + pname + "\",\"value\":" +
-              (has_val ? std::to_string(val) : "null") + ",\"unit\":\"" + unit + "\",\"style\":\"" + style + "\"}";
-    }
-    body += "]}";
-    respond(k200OK, body);
+      body += "]}";
+      respond(k200OK, body);
+    });
   }
 
   // 数据字典列表（FR-CFG 字典域）：按 type 过滤，返回 code/name/extra/status（含作废，前端筛选）
