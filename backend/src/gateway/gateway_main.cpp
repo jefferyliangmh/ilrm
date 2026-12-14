@@ -1629,9 +1629,12 @@ public:
     std::istringstream tjs(tmpl);
     std::string title = name;
     std::vector<uint64_t> point_ids;
+    // FR-RPT-02 条件样式：conditions 数组 [{pointId, min, max, style}]，命中时给该行加 style
+    std::vector<Json::Value> conditions;
     if (Json::parseFromStream(rb, tjs, &troot, &errs)) {
       if (troot.isMember("title")) title = troot["title"].asString();
       for (const auto& p : troot.get("points", Json::Value(Json::arrayValue))) point_ids.push_back(p.asUInt64());
+      for (const auto& c : troot.get("conditions", Json::Value(Json::arrayValue))) conditions.push_back(c);
     }
     // 查每个点的最新值 + 单位（从 point 表 + 内存快照）
     std::string body = "{\"title\":\"" + title + "\",\"rows\":[";
@@ -1647,11 +1650,21 @@ public:
         unit = PQgetisnull(pr, 0, 1) ? "" : PQgetvalue(pr, 0, 1);
       }
       if (pr) PQclear(pr);
-      const double val = g_snapshot.get(pid).has_value() ? g_snapshot.get(pid)->value_double : 0.0;
+      const bool has_val = g_snapshot.get(pid).has_value();
+      const double val = has_val ? g_snapshot.get(pid)->value_double : 0.0;
+      // 条件样式命中：该点在某条件区间内
+      std::string style = "";
+      for (const auto& c : conditions) {
+        if (c.isMember("pointId") && c["pointId"].asUInt64() == pid && has_val) {
+          const bool in_min = !c.isMember("min") || val >= c["min"].asDouble();
+          const bool in_max = !c.isMember("max") || val <= c["max"].asDouble();
+          if (in_min && in_max) { style = c.get("style", "").asString(); break; }
+        }
+      }
       if (!first) body += ",";
       first = false;
       body += "{\"pointId\":" + std::to_string(pid) + ",\"name\":\"" + pname + "\",\"value\":" +
-              (g_snapshot.get(pid).has_value() ? std::to_string(val) : "null") + ",\"unit\":\"" + unit + "\"}";
+              (has_val ? std::to_string(val) : "null") + ",\"unit\":\"" + unit + "\",\"style\":\"" + style + "\"}";
     }
     body += "]}";
     respond(k200OK, body);
