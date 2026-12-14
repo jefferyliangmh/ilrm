@@ -42,6 +42,7 @@ const navLinks = [
   { to: '/trend', label: '趋势', engineerOnly: false },
   { to: '/gfx', label: '组态', engineerOnly: false },
   { to: '/mine', label: '场所', engineerOnly: false },
+  { to: '/glyphs', label: '图元', engineerOnly: false },
   { to: '/workspace', label: '同屏', engineerOnly: false },
   { to: '/alarms', label: '报警', engineerOnly: false },
   { to: '/gfx-editor', label: '编辑器', engineerOnly: true },
