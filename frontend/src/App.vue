@@ -48,6 +48,7 @@ const navLinks = [
   { to: '/audit', label: '审计', engineerOnly: true },
   { to: '/health', label: '系统健康', engineerOnly: true },
   { to: '/ops', label: '运维台', engineerOnly: true },
+  { to: '/reports', label: '报表', engineerOnly: true },
 ]
 const visibleLinks = computed(() => mode.value === 'engineer' ? navLinks : navLinks.filter((l) => !l.engineerOnly))
 </script>

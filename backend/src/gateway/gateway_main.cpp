@@ -528,7 +528,7 @@ public:
   ADD_METHOD_TO(ApiController::cert, "/api/cert", Get);
   ADD_METHOD_TO(ApiController::ops, "/api/ops", Get);
   // SPA fallback：精确匹配前端路由（无扩展名），静态资源（/assets、.proto 等）不受影响
-  ADD_METHOD_VIA_REGEX(ApiController::spa_fallback, "^(?:/realtime|/trend|/gfx|/workspace|/alarms|/gfx-editor|/config|/audit|/health|/ops)?$", Get);
+  ADD_METHOD_VIA_REGEX(ApiController::spa_fallback, "^(?:/realtime|/trend|/gfx|/workspace|/alarms|/gfx-editor|/config|/audit|/health|/ops|/reports)?$", Get);
   METHOD_LIST_END
 
   void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {

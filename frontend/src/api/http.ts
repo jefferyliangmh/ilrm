@@ -111,6 +111,16 @@ export const http = {
     const res = await fetch(`${BASE}/alarms/rules/${id}/retire`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
     if (!res.ok) throw new Error(`alarm rule retire -> ${res.status}`)
   },
+  reports: () => getJson<{ reports: { id: number; name: string; version: number; status: string }[] }>('/reports'),
+  reportSave: async (name: string, template: unknown) => {
+    const res = await fetch(`${BASE}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, template }) })
+    if (!res.ok) throw new Error(`report save -> ${res.status}`)
+  },
+  reportRun: async (id: number) => {
+    const res = await fetch(`${BASE}/reports/${id}/run`, { method: 'POST' })
+    if (!res.ok) throw new Error(`report run -> ${res.status}`)
+    return await res.json() as { title: string; rows: { pointId: number; name: string; value: number | null; unit: string }[] }
+  },
   gfxSave: async (name: string, screenJson: string) => {
     const res = await fetch(`${BASE}/gfx`, {
       method: 'POST',

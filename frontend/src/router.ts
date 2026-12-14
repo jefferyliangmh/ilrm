@@ -14,5 +14,6 @@ export const router = createRouter({
     { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: '审计' } },
     { path: '/health', name: 'health', component: () => import('./views/HealthView.vue'), meta: { title: '系统健康' } },
     { path: '/ops', name: 'ops', component: () => import('./views/OpsView.vue'), meta: { title: '运维台' } },
+    { path: '/reports', name: 'reports', component: () => import('./views/ReportsView.vue'), meta: { title: '报表' } },
   ],
 })
