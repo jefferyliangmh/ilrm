@@ -25,12 +25,23 @@ add_library(ilrm_core STATIC
   src/normalize/deadband.cpp
   src/normalize/quality_map.cpp
   src/sim/simulator.cpp
+  src/hist/ilp_writer.cpp
 )
 target_include_directories(ilrm_core PUBLIC include)
+if(WIN32)
+  target_link_libraries(ilrm_core PUBLIC ws2_32)
+endif()
 
 # ---- 垂直薄片演示（模拟器→归一化→报警→CSV）----
 add_executable(ilrm_simdemo tools/simdemo/main.cpp)
 target_link_libraries(ilrm_simdemo PRIVATE ilrm_core)
+
+# ---- 合并单进程数据面（B2 方案：采集→有界队列→报警/历史，节点内不回环公网 MQTT）----
+option(ILRM_BUILD_NODE "构建合并单进程数据面 ilrm_node" ON)
+if(ILRM_BUILD_NODE)
+  add_executable(ilrm_node src/node/node_main.cpp)
+  target_link_libraries(ilrm_node PRIVATE ilrm_core)
+endif()
 
 # ---- 历史写入器（订阅 EMQX Sparkplug → ILP → QuestDB）----
 if(ILRM_BUILD_HIST_WRITER)
