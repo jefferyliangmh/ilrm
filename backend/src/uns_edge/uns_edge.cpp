@@ -102,6 +102,9 @@ int main() {
       m.datatype = (pt.type == ValueType::Bool) ? DataType::Boolean : DataType::Double;
       birth.metrics.push_back(std::move(m));
     }
+    // FR-ACQ-05 会话状态机进 UNS + FR-ACQ-08 会话指标（重连次数）
+    birth.metrics.push_back(Metric::make_string("session_state", "READY"));  // DISCONNECTED/CONNECTING/READY/DEGRADED
+    birth.metrics.push_back(Metric::make_int64("reconnect_count", 0));
     const std::string payload = birth.encode();
     MQTTClient_deliveryToken dt;
     MQTTProperties props = MQTTProperties_initializer;

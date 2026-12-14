@@ -47,10 +47,11 @@ struct Metric {
   uint64_t alias = 0;       // field 2（0=不写）
   uint64_t timestamp = 0;   // field 3
   DataType datatype = DataType::Double; // field 4
-  enum class Kind : uint8_t { None, Double, Bool, Int64 } kind = Kind::None;
+  enum class Kind : uint8_t { None, Double, Bool, Int64, String } kind = Kind::None;
   double double_value = 0;  // field 13（fixed64）
   bool boolean_value = false; // field 14（varint）
   int64_t int_value = 0;    // field 11（varint, long_value）
+  std::string string_value; // field 16（length-delimited）
 
   static Metric make_double(const std::string& n, double v) {
     Metric m; m.name = n; m.datatype = DataType::Double; m.kind = Kind::Double; m.double_value = v; return m;
@@ -60,6 +61,9 @@ struct Metric {
   }
   static Metric make_int64(const std::string& n, int64_t v) {
     Metric m; m.name = n; m.datatype = DataType::Int64; m.kind = Kind::Int64; m.int_value = v; return m;
+  }
+  static Metric make_string(const std::string& n, const std::string& v) {
+    Metric m; m.name = n; m.datatype = DataType::String; m.kind = Kind::String; m.string_value = v; return m;
   }
 
   void encode(std::string& out) const {
@@ -72,6 +76,7 @@ struct Metric {
       case Kind::Double: { uint64_t bits; std::memcpy(&bits, &double_value, 8); put_fixed64(m, 13, bits); break; }
       case Kind::Bool: put_tag(m, 14, 0); put_varint(m, boolean_value ? 1 : 0); break;
       case Kind::Int64: put_tag(m, 11, 0); put_varint(m, static_cast<uint64_t>(int_value)); break;
+      case Kind::String: put_bytes(m, 16, string_value); break;
       case Kind::None: break;
     }
     put_bytes(out, 2, m); // Payload.metrics 是 repeated，field 2
