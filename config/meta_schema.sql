@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS point (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- 点表不可变版本（FR-ASSET-04）：每次点表修改 INSERT 一条版本快照，画面显示版本号
+CREATE TABLE IF NOT EXISTS point_version (
+  id BIGSERIAL PRIMARY KEY,
+  point_id BIGINT NOT NULL,
+  version INT NOT NULL,
+  snapshot_json TEXT NOT NULL,       -- 变更时的点字段快照
+  changed_by TEXT,                   -- 发布人
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS app_user (
   id BIGSERIAL PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,

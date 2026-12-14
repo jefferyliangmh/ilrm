@@ -1044,6 +1044,16 @@ public:
         num("raw_low").c_str(), num("raw_high").c_str());
     PGresult* res = PQexec(g_pg, sql);
     if (res) PQclear(res);
+    // FR-ASSET-04 点表不可变版本：每次修改 INSERT 一条版本快照，画面显示版本号
+    char vsql[600];
+    std::snprintf(vsql, sizeof vsql,
+        "INSERT INTO point_version(point_id, version, snapshot_json) "
+        "SELECT %llu, COALESCE((SELECT MAX(version) FROM point_version WHERE point_id=%llu),0)+1, "
+        "'{\"name\":\"%s\",\"unit\":\"%s\",\"value_type\":\"%s\",\"raw_low\":%s,\"raw_high\":%s}'",
+        static_cast<unsigned long long>(pid), static_cast<unsigned long long>(pid),
+        name.c_str(), unit.c_str(), vtype.c_str(), num("raw_low").c_str(), num("raw_high").c_str());
+    PGresult* vres = PQexec(g_pg, vsql);
+    if (vres) PQclear(vres);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");
