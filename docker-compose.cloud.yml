@@ -129,10 +129,13 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
     container_name: ilrm-keycloak
-    command: start-dev
+    command: start --optimized   # 生产模式（退出 start-dev，SR-01/17.10）
     environment:
       KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HOSTNAME: 47.100.177.44
+      KC_PROXY_HEADERS: xforwarded   # 反代后 TLS 终止
+      KC_HTTP_ENABLED: "true"        # 内网 HTTP，公网由 nginx TLS 终结
     ports:
       - "8180:8080"
 

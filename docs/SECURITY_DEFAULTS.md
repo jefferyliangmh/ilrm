@@ -14,7 +14,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | MQTT 校验服务端证书 | ❌ 回退 enableServerCertAuth=0 | paho-mqtt 在 Windows 下 enableServerCertAuth=1 + trustStore（ca.crt/server.crt）+ verify=1 均握手失败 rc=-1（自签证书 + hostname 验证的兼容坑）；证书链经 openssl verify 验证通过，但 paho-mqtt 客户端层未通过。 |
-| Keycloak start-dev | ❌ 未改 | compose 仍 start-dev，需切生产模式（含 DB/TLS/反代） |
+| Keycloak start-dev | 🟡 已改 start --optimized，但 Keycloak 26 需 kc.sh build 预构建镜像才真生产模式（当前 fallback dev） | compose 已改 command: start --optimized + KC_HOSTNAME/KC_PROXY_HEADERS；需 Dockerfile `RUN /opt/keycloak/bin/kc.sh build` 预构建 |
 
 ## 结论与路径
 - MQTT 验服务端证书按审核建议「**改由 nginx 终结**」：在云端 nginx 终止 TLS 并校验客户端证书，EMQX 仅内网明文或由 nginx 转发，本机 C++ 进程连 nginx。此为部署手段，非源码缺口。
