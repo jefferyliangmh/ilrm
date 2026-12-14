@@ -510,6 +510,7 @@ public:
   ADD_METHOD_TO(ApiController::gfx_copy, "/api/gfx/{id}/copy", Post);
   ADD_METHOD_TO(ApiController::gfx_published, "/api/gfx/published", Get);
   ADD_METHOD_TO(ApiController::gfx_validate, "/api/gfx/{id}/validate", Get);
+  ADD_METHOD_TO(ApiController::gfx_diff, "/api/gfx/{id}/diff", Get);
   ADD_METHOD_TO(ApiController::meta_points, "/api/meta/points", Get);
   ADD_METHOD_TO(ApiController::meta_point_save, "/api/meta/points", Post);
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
@@ -995,6 +996,55 @@ public:
     }
     body += "]}";
     respond(k200OK, body);
+  }
+
+  // 画面差异比较（FR-CFG-02）：草稿 vs 已发布的 cells 差异（数量 + 绑定 pointId 增删）
+  void gfx_diff(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "SELECT screen_json FROM gfx_screen WHERE id=%llu", static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    std::string draft;
+    if (res && PQntuples(res) > 0) draft = PQgetvalue(res, 0, 0);
+    if (res) PQclear(res);
+    PGresult* pres = PQexec(g_pg, "SELECT screen_json FROM gfx_screen WHERE status='published' ORDER BY updated_at DESC LIMIT 1");
+    std::string published;
+    if (pres && PQntuples(pres) > 0) published = PQgetvalue(pres, 0, 0);
+    if (pres) PQclear(pres);
+    auto extract_point_ids = [](const std::string& js) {
+      std::vector<uint64_t> ids;
+      Json::Value root;
+      Json::CharReaderBuilder rb;
+      std::string errs;
+      std::istringstream s(js);
+      if (Json::parseFromStream(rb, s, &root, &errs) && root.isMember("cells")) {
+        for (const auto& c : root["cells"]) {
+          if (c.isMember("data") && c["data"].isMember("pointId")) {
+            const uint64_t p = c["data"]["pointId"].asUInt64();
+            if (p) ids.push_back(p);
+          }
+        }
+      }
+      std::sort(ids.begin(), ids.end());
+      return ids;
+    };
+    const auto d = extract_point_ids(draft);
+    const auto p = extract_point_ids(published);
+    // 差异：published 有而 draft 无 = removed；draft 有而 published 无 = added
+    size_t removed = 0, added = 0;
+    for (const uint64_t x : p) if (!std::binary_search(d.begin(), d.end(), x)) removed++;
+    for (const uint64_t x : d) if (!std::binary_search(p.begin(), p.end(), x)) added++;
+    respond(k200OK, "{\"draftPoints\":" + std::to_string(d.size()) +
+        ",\"publishedPoints\":" + std::to_string(p.size()) +
+        ",\"added\":" + std::to_string(added) +
+        ",\"removed\":" + std::to_string(removed) + "}");
   }
 
   // 画面作废/恢复（FR-CFG-01 作废非物理删除，可恢复）
