@@ -209,6 +209,7 @@ if(ILRM_BUILD_TESTS)
     tests/test_first_out.cpp
     tests/test_scale.cpp
     tests/test_capacity.cpp
+    tests/test_sample_queue.cpp
   )
   target_include_directories(ilrm_tests PRIVATE tests)
   target_link_libraries(ilrm_tests PRIVATE ilrm_core)
