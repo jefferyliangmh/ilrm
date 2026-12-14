@@ -122,24 +122,19 @@ bool alarm_lookup(uint64_t id, uint64_t& pid, std::string& kind, uint64_t& occ_n
 }
 
 // 报警状态迁移：INSERT 一条事件日志（append-only，FR-ALARM-07 幂等键 = point_id+kind+occurred_at_ns）
-// shelve_until_ns：搁置到期时间（0=不搁置）；FR-ALARM-04 到期自动解除由查询端过滤
+// shelve_until_ns：搁置到期时间（0=不搁置）；suppress_reason：FR-ALARM-05 设备/运行抑制原因（可见）
 void alarm_insert_state(uint64_t pid, const std::string& kind, uint64_t occ_ns, int prio, const char* state,
-                        const std::string& area, uint64_t shelve_until_ns = 0) {
+                        const std::string& area, uint64_t shelve_until_ns = 0, const std::string& suppress_reason = "") {
   if (!g_pg) return;
-  char sql[512];
-  if (shelve_until_ns) {
-    std::snprintf(sql, sizeof sql,
-        "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, shelve_until_ns) "
-        "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %llu)",
-        static_cast<unsigned long long>(pid), kind.c_str(), prio,
-        static_cast<unsigned long long>(occ_ns), state, area.c_str(),
-        static_cast<unsigned long long>(shelve_until_ns));
-  } else {
-    std::snprintf(sql, sizeof sql,
-        "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area) VALUES (%llu, '%s', %d, %llu, '%s', '%s')",
-        static_cast<unsigned long long>(pid), kind.c_str(), prio,
-        static_cast<unsigned long long>(occ_ns), state, area.c_str());
-  }
+  char sql[600];
+  const std::string shelve = shelve_until_ns ? std::to_string(shelve_until_ns) : "NULL";
+  const std::string reason = suppress_reason.empty() ? "NULL" : ("'" + suppress_reason + "'");
+  std::snprintf(sql, sizeof sql,
+      "INSERT INTO alarm_event(point_id, kind, priority, occurred_at_ns, state, area, shelve_until_ns, suppress_reason) "
+      "VALUES (%llu, '%s', %d, %llu, '%s', '%s', %s, %s)",
+      static_cast<unsigned long long>(pid), kind.c_str(), prio,
+      static_cast<unsigned long long>(occ_ns), state, area.c_str(),
+      shelve.c_str(), reason.c_str());
   PGresult* res = PQexec(g_pg, sql);
   if (res) PQclear(res);
 }
@@ -491,6 +486,7 @@ public:
   ADD_METHOD_TO(ApiController::alarms, "/api/alarms", Get);
   ADD_METHOD_TO(ApiController::alarm_ack, "/api/alarms/{id}/ack", Post);
   ADD_METHOD_TO(ApiController::alarm_shelve, "/api/alarms/{id}/shelve", Post);
+  ADD_METHOD_TO(ApiController::alarm_suppress, "/api/alarms/{id}/suppress", Post);
   ADD_METHOD_TO(ApiController::history, "/api/history", Get);
   ADD_METHOD_TO(ApiController::audit_list, "/api/audit", Get);
   ADD_METHOD_TO(ApiController::auth_check, "/api/auth", Get);
@@ -564,9 +560,9 @@ public:
     const uint64_t now = now_ns();
     std::string body = "{\"alarms\":[";
     if (g_pg) {
-      // 列序：0=id,1=point_id,2=kind,3=priority,4=state,5=occurred_at_ns,6=area,7=first_out,8=shelve_until_ns
+      // 列序：0=id,1=point_id,2=kind,3=priority,4=state,5=occurred_at_ns,6=area,7=first_out,8=shelve_until_ns,9=suppress_reason
       const char* sql =
-          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns, area, first_out, shelve_until_ns "
+          "SELECT DISTINCT ON (point_id, kind) id, point_id, kind, priority, state, occurred_at_ns, area, first_out, shelve_until_ns, suppress_reason "
           "FROM alarm_event ORDER BY point_id, kind, id DESC";
       PGresult* res = PQexec(g_pg, sql);
       bool first = true;
@@ -592,7 +588,8 @@ public:
                   ",\"state\":\"" + state + "\"" +
                   ",\"occurredAtNs\":" + std::string(PQgetvalue(res, i, 5)) +
                   ",\"area\":\"" + (PQgetisnull(res, i, 6) ? "" : PQgetvalue(res, i, 6)) + "\"" +
-                  ",\"firstOut\":" + std::string(PQgetisnull(res, i, 7) ? "false" : (std::strcmp(PQgetvalue(res, i, 7), "t") == 0 ? "true" : "false")) + "}";
+                  ",\"firstOut\":" + std::string(PQgetisnull(res, i, 7) ? "false" : (std::strcmp(PQgetvalue(res, i, 7), "t") == 0 ? "true" : "false")) +
+                  ",\"suppressReason\":\"" + (PQgetisnull(res, i, 9) ? "" : PQgetvalue(res, i, 9)) + "\"}";
         }
       }
       if (res) PQclear(res);
@@ -646,6 +643,32 @@ public:
         ? root["shelveSeconds"].asUInt64() : 3600;
     const uint64_t until_ns = now_ns() + secs * 1'000'000'000ULL;
     alarm_insert_state(pid, kind, occ_ns, prio, "SHELVED", area, until_ns);
+    audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
+          static_cast<uint8_t>(ilrm::audit::Result::Success));
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 报警抑制（POST /alarms/{id}/suppress）：状态迁移 RUNSUPP + 抑制原因可见（FR-ALARM-05）
+  void alarm_suppress(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    Json::Value claims;
+    if (!verify_auth(req, claims)) { respond(k401Unauthorized, "{\"error\":\"unauthorized\"}"); return; }
+    uint64_t pid = 0, occ_ns = 0; std::string kind, area; int prio = 0;
+    if (!alarm_lookup(id, pid, kind, occ_ns, prio, area)) { respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    // 抑制原因（body.reason），默认「设备停止」；FR-ALARM-05 抑制原因可见
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    const std::string reason = (Json::parseFromStream(rb, js, &root, &errs) && root.isMember("reason"))
+        ? root["reason"].asString() : "设备停止";
+    alarm_insert_state(pid, kind, occ_ns, prio, "RUNSUPP", area, 0, reason);
     audit(static_cast<uint16_t>(ilrm::audit::Action::ConfigChange), static_cast<uint32_t>(pid),
           static_cast<uint8_t>(ilrm::audit::Result::Success));
     respond(k200OK, "{\"ok\":true}");

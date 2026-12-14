@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS alarm_event (
   area TEXT,
   first_out BOOLEAN DEFAULT false,      -- FR-ALARM-08 首出标记（时间窗口内最早）
   shelve_until_ns BIGINT,                -- FR-ALARM-04 搁置到期时间（NULL=不搁置）
+  suppress_reason TEXT,                  -- FR-ALARM-05 设备/运行抑制原因（可见）
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
