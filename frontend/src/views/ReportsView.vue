@@ -5,7 +5,7 @@ import { http } from '../api/http'
 import ExcelJS from 'exceljs'
 
 const reports = ref<{ id: number; name: string; version: number; status: string }[]>([])
-const result = ref<{ title: string; rows: { pointId: number; name: string; value: number | null; unit: string }[] } | null>(null)
+const result = ref<{ title: string; rows: { pointId: number; name: string; value: number | null; unit: string; style: string }[] } | null>(null)
 
 // 新建表单（FR-RPT-01 模板：标题 + 点列表）
 const form = ref({ name: '', title: '', points: '1,2,3' })
