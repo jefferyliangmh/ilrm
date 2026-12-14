@@ -105,3 +105,13 @@ CREATE TABLE IF NOT EXISTS alarm_rule (
   status TEXT NOT NULL DEFAULT 'active',  -- active 启用 / retired 作废
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- 动态样式报表（FR-RPT：模板版本化，含标题/点列表/条件样式）
+CREATE TABLE IF NOT EXISTS report (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  template_json TEXT NOT NULL,   -- {"title","points":[...],"conditions":[...]}
+  version INT NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ DEFAULT now()
+);

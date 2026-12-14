@@ -61,6 +61,13 @@ public:
     for (const auto& kv : map_) v.push_back(kv.second);
     return v;
   }
+  // 取单点最新样本（供报表执行/统计）
+  [[nodiscard]] std::optional<Sample> get(uint64_t pid) const {
+    std::shared_lock lk(mu_);
+    auto it = map_.find(pid);
+    if (it == map_.end()) return std::nullopt;
+    return it->second;
+  }
   [[nodiscard]] size_t size() const {
     std::shared_lock lk(mu_);
     return map_.size();
@@ -508,6 +515,9 @@ public:
   ADD_METHOD_TO(ApiController::meta_point_retire, "/api/meta/points/{id}/retire", Post);
   ADD_METHOD_TO(ApiController::meta_points_export, "/api/meta/points/export", Get);
   ADD_METHOD_TO(ApiController::meta_points_import, "/api/meta/points/import", Post);
+  ADD_METHOD_TO(ApiController::reports, "/api/reports", Get);
+  ADD_METHOD_TO(ApiController::report_save, "/api/reports", Post);
+  ADD_METHOD_TO(ApiController::report_run, "/api/reports/{id}/run", Post);
   ADD_METHOD_TO(ApiController::alarm_rules, "/api/alarms/rules", Get);
   ADD_METHOD_TO(ApiController::alarm_rule_save, "/api/alarms/rules", Post);
   ADD_METHOD_TO(ApiController::alarm_rule_retire, "/api/alarms/rules/{id}/retire", Post);
@@ -1328,6 +1338,115 @@ public:
     respond(k200OK, "{\"added\":" + std::to_string(added) +
         ",\"modified\":" + std::to_string(modified) +
         ",\"unchanged\":" + std::to_string(unchanged) + "}");
+  }
+
+  // 报表列表（FR-RPT）：查 report 表
+  void reports(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::string body = "{\"reports\":[";
+    if (g_pg) {
+      PGresult* res = PQexec(g_pg, "SELECT id, name, version, status FROM report ORDER BY id");
+      bool first = true;
+      if (res && PQresultStatus(res) == PGRES_TUPLES_OK) {
+        const int n = PQntuples(res);
+        for (int i = 0; i < n; i++) {
+          if (!first) body += ",";
+          first = false;
+          body += "{\"id\":" + std::string(PQgetvalue(res, i, 0)) +
+                  ",\"name\":\"" + PQgetvalue(res, i, 1) + "\"" +
+                  ",\"version\":" + std::string(PQgetvalue(res, i, 2)) +
+                  ",\"status\":\"" + PQgetvalue(res, i, 3) + "\"}";
+        }
+      }
+      if (res) PQclear(res);
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+
+  // 报表保存（FR-RPT-06 模板版本化：按 name upsert，版本 +1）
+  void report_save(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    Json::Value root;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream js(std::string(req->getBody()));
+    if (!Json::parseFromStream(rb, js, &root, &errs) || !root.isMember("name") || !root.isMember("template")) {
+      respond(k400BadRequest, "{\"error\":\"name/template required\"}");
+      return;
+    }
+    const std::string name = root["name"].asString();
+    Json::StreamWriterBuilder wb;
+    const std::string tmpl = Json::writeString(wb, root["template"]);
+    char sql[600];
+    std::snprintf(sql, sizeof sql,
+        "INSERT INTO report(name, template_json, version) VALUES ('%s', '%s', 1) "
+        "ON CONFLICT (name) DO UPDATE SET template_json=EXCLUDED.template_json, version=report.version+1",
+        name.c_str(), tmpl.c_str());
+    PGresult* res = PQexec(g_pg, sql);
+    if (res) PQclear(res);
+    respond(k200OK, "{\"ok\":true}");
+  }
+
+  // 报表执行（FR-RPT：读模板 → 查每个点最新值+质量+单位 → 返回表格行）
+  void report_run(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb, uint64_t id) {
+    auto respond = [cb](drogon::HttpStatusCode code, const std::string& body) {
+      auto r = HttpResponse::newHttpResponse();
+      r->setStatusCode(code);
+      r->setContentTypeCode(CT_APPLICATION_JSON);
+      r->setBody(body);
+      cb(r);
+    };
+    if (!g_pg) { respond(k503ServiceUnavailable, "{\"error\":\"no db\"}"); return; }
+    char sql[128];
+    std::snprintf(sql, sizeof sql, "SELECT name, template_json FROM report WHERE id=%llu", static_cast<unsigned long long>(id));
+    PGresult* res = PQexec(g_pg, sql);
+    if (!res || PQntuples(res) == 0) { if (res) PQclear(res); respond(k404NotFound, "{\"error\":\"not found\"}"); return; }
+    const std::string name = PQgetvalue(res, 0, 0);
+    const std::string tmpl = PQgetvalue(res, 0, 1);
+    PQclear(res);
+    Json::Value troot;
+    Json::CharReaderBuilder rb;
+    std::string errs;
+    std::istringstream tjs(tmpl);
+    std::string title = name;
+    std::vector<uint64_t> point_ids;
+    if (Json::parseFromStream(rb, tjs, &troot, &errs)) {
+      if (troot.isMember("title")) title = troot["title"].asString();
+      for (const auto& p : troot.get("points", Json::Value(Json::arrayValue))) point_ids.push_back(p.asUInt64());
+    }
+    // 查每个点的最新值 + 单位（从 point 表 + 内存快照）
+    std::string body = "{\"title\":\"" + title + "\",\"rows\":[";
+    bool first = true;
+    for (const uint64_t pid : point_ids) {
+      char q[128];
+      std::snprintf(q, sizeof q, "SELECT name, unit FROM point WHERE id=%llu", static_cast<unsigned long long>(pid));
+      PGresult* pr = PQexec(g_pg, q);
+      std::string pname = "p" + std::to_string(pid);
+      std::string unit = "";
+      if (pr && PQntuples(pr) > 0) {
+        pname = PQgetvalue(pr, 0, 0);
+        unit = PQgetisnull(pr, 0, 1) ? "" : PQgetvalue(pr, 0, 1);
+      }
+      if (pr) PQclear(pr);
+      const double val = g_snapshot.get(pid).has_value() ? g_snapshot.get(pid)->value_double : 0.0;
+      if (!first) body += ",";
+      first = false;
+      body += "{\"pointId\":" + std::to_string(pid) + ",\"name\":\"" + pname + "\",\"value\":" +
+              (g_snapshot.get(pid).has_value() ? std::to_string(val) : "null") + ",\"unit\":\"" + unit + "\"}";
+    }
+    body += "]}";
+    respond(k200OK, body);
   }
 
   // 数据字典列表（FR-CFG 字典域）：按 type 过滤，返回 code/name/extra/status（含作废，前端筛选）
