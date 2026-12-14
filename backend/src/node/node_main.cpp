@@ -21,6 +21,9 @@
 #include "ilrm/sim/points.hpp"
 #include "ilrm/sim/simulator.hpp"
 
+#include <drogon/drogon.h>
+
+using namespace drogon;
 using namespace ilrm;
 using namespace ilrm::alarm;
 using namespace ilrm::node;
@@ -123,6 +126,50 @@ void hist_thread(SampleQueue* q) {
 
 } // namespace
 
+// ---- 网关控制器（B2：读内存快照 g_snap，非 MQTT；跨机到云端才序列化）----
+class NodeApi : public drogon::HttpController<NodeApi> {
+public:
+  METHOD_LIST_BEGIN
+  ADD_METHOD_TO(NodeApi::health, "/api/health", Get);
+  ADD_METHOD_TO(NodeApi::points, "/api/points", Get);
+  METHOD_LIST_END
+
+  void health(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody("{\"status\":\"ok\"}");
+    cb(r);
+  }
+
+  void points(const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
+    std::vector<Sample> samples;
+    {
+      std::lock_guard<std::mutex> lk(g_snap_mu);
+      for (const auto& kv : g_snap) samples.push_back(kv.second);
+    }
+    std::sort(samples.begin(), samples.end(),
+              [](const Sample& a, const Sample& b) { return a.point_id < b.point_id; });
+    std::string body = "{\"count\":" + std::to_string(samples.size()) + ",\"points\":[";
+    bool first = true;
+    for (const auto& s : samples) {
+      if (!first) body += ",";
+      first = false;
+      const bool digital = (static_cast<ValueType>(s.value_type) == ValueType::Bool);
+      body += "{\"id\":" + std::to_string(s.point_id) +
+              ",\"name\":\"" + point_name(s.point_id) + "\"" +
+              ",\"unit\":\"" + point_unit(s.point_id) + "\"" +
+              ",\"type\":\"" + std::string(digital ? "digital" : "analog") + "\"}";
+    }
+    body += "]}";
+    auto r = HttpResponse::newHttpResponse();
+    r->setStatusCode(k200OK);
+    r->setContentTypeCode(CT_APPLICATION_JSON);
+    r->setBody(body);
+    cb(r);
+  }
+};
+
 int main() {
   std::signal(SIGINT, on_signal);
 #ifdef SIGTERM
@@ -137,7 +184,10 @@ int main() {
   std::thread alarm(alarm_thread, &alarm_q);
   std::thread hist(hist_thread, &hist_q);
 
-  std::fprintf(stderr, "[ilrm-node] B2 单进程数据面已启动（采集→队列→报警/历史，多线程）\n");
+  std::fprintf(stderr, "[ilrm-node] B2 单进程数据面已启动（采集→队列→报警/历史→网关，多线程）\n");
+
+  // 网关（Drogon 主线程）：节点内 REST 读内存快照，不回环公网 MQTT
+  drogon::app().addListener("127.0.0.1", 8080).run();
 
   acq.join();
   alarm.join();
