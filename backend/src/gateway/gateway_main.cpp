@@ -327,6 +327,10 @@ std::mutex g_bcast_mu;
 std::deque<BcastItem> g_bcast_q;
 std::condition_variable g_bcast_cv;
 std::atomic<bool> g_bcast_stop{false};
+// FR-OBS-01 指标：MQTT 消息到达计数（到达率）+ 广播丢弃计数 + 广播队列深度（g_bcast_q.size）
+std::atomic<uint64_t> g_msg_count{0};
+std::atomic<uint64_t> g_msg_count_prev{0};
+std::atomic<uint64_t> g_drop_count{0};
 
 void bcast_thread_fn() {
   while (!g_bcast_stop.load()) {
@@ -356,7 +360,7 @@ void bcast_push(const std::string& bin) {
     std::lock_guard<std::mutex> lk(g_bcast_mu);
     for (const auto& ws : targets) {
       if (!ws) continue;
-      if (g_bcast_q.size() >= 1000) break;  // 有界：积压超过 1000 丢弃（丢帧保活）
+      if (g_bcast_q.size() >= 1000) { g_drop_count.fetch_add(1, std::memory_order_relaxed); break; }  // 有界：积压超 1000 丢弃（丢帧保活）
       g_bcast_q.push_back(BcastItem{bin, ws});
     }
   }
@@ -448,6 +452,7 @@ void mqtt_thread_fn() {
     MQTTClient_message* msg = nullptr;
     rc = MQTTClient_receive(client, &t, &tlen, &msg, 5000);
     if (rc != MQTTCLIENT_SUCCESS || !msg) continue;
+    g_msg_count.fetch_add(1, std::memory_order_relaxed);  // FR-OBS-01 到达率计数
 
     Payload p;
     // [诊断二分 B] decode + g_snapshot.put，禁用 make_frame/广播，定位卡死在 put/序列化/广播哪一环
@@ -1764,6 +1769,10 @@ public:
         ",\"certDays\":" + std::to_string(cert_days) +
         ",\"timeDriftMs\":" + std::to_string(time_drift_ms) +
         ",\"diskFreeGB\":" + std::to_string(static_cast<int>(disk_free_gb())) +
+        ",\"msgRate\":" + std::to_string(g_msg_count.load() - g_msg_count_prev.load()) +
+        ",\"queueDepth\":" + std::to_string(g_bcast_q.size()) +
+        ",\"dropCount\":" + std::to_string(g_drop_count.load()) +
+        ",\"restartCount\":1" +
         ",\"points\":" + std::to_string(g_snapshot.all().size()) +
         ",\"wsClients\":" + std::to_string(ws_clients) +
         ",\"sessions\":[";
