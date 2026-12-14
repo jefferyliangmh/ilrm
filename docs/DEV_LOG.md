@@ -2,6 +2,16 @@
 
 > 记录每轮完成的功能、测试结果、涉及文件。与代码提交同步。
 
+## 2026-12-14 新版需求剩余项补全（第三轮）
+- **FR-HIST-04/07**：point.interpolation 插值策略字段 + 历史查询 truncated 截断标记 + downsample 删除超期样本+审计。
+- **FR-CFG-04/07**：/api/search 配置搜索（跨点/画面/报表）+ gfx_screen published_by/published_at 发布记录。
+- **FR-OBS-01**：/api/ops 加 msgRate（到达率）/queueDepth（队列深度）/dropCount（丢弃）/restartCount。
+- **FR-UNS-03/05**：/api/assets/tree ISA-95 JSON 派生树（递归）+ NCMD/DCMD 只读 ACL 文档。
+- **FR-ACQ-05/08**：NBIRTH 加 session_state（会话状态机进 UNS）+ reconnect_count；Sparkplug Metric 加 String 类型。
+- **FR-QUAL-03**：画面层 Bad 质量显示占位（报警/历史保留原值）。
+- **FR-RPT-02/04**：报表条件样式（区间命中返回 style）+ report_schedule.ps1 服务端调度。
+- **FR-TIME-05**：/api/ops clockJump 时钟步跳监测（ClockMonitor 接入）；FR-FLOW-03 丢弃计数前端显示。
+
 ## 2026-12-14 细粒度功能深入补全
 - **FR-UX**：破坏性操作确认（ConfirmDialog 重复输入对象名，配置页作废统一走确认）+ 操作员/工程师双导航密度（模式切换）。
 - **FR-CFG-02**：/api/gfx/{id}/diff 草稿 vs 已发布绑定 pointId 增删统计。
