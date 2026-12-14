@@ -4,5 +4,6 @@ export default defineConfig({
   testDir: './tests',
   use: {
     baseURL: 'http://127.0.0.1:8080',
+    channel: 'msedge',  // 本机已装 Edge，避免下载 chromium
   },
 })

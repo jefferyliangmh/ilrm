@@ -23,6 +23,7 @@
     "vue-router": "^4.4.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.9.0",
     "@vitejs/plugin-vue": "^5.2.0",
     "typescript": "^5.6.3",
